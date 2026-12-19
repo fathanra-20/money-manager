@@ -1,5 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import { supabase } from "./supabase";
+import { isUserEmailVerified } from "./userProfile";
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export type LocalAccount = {
+  id: string;
+  user_id: string;
+  name: string;
+  type: "bank" | "cash" | "card" | "investment" | "other";
+  opening_balance: number;
+  currency: string;
+  sync_version: number;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
 
 export type LocalTransaction = {
   id: string;
@@ -35,6 +52,7 @@ export type SyncStatus = {
 
 export type SyncOutboxItem = {
   id: string;
+  user_id: string;
   entity_type: string;
   entity_id: string;
   operation: string;
@@ -53,34 +71,68 @@ export async function pingLocalStore(): Promise<string | null> {
   return invoke<string>("ping");
 }
 
+export async function ensureLocalDefaultAccount(
+  userId: string,
+): Promise<LocalAccount> {
+  return invoke<LocalAccount>("ensure_default_account", { userId });
+}
+
+export async function listLocalAccounts(userId: string): Promise<LocalAccount[]> {
+  return invoke<LocalAccount[]>("list_accounts", { userId });
+}
+
 export async function createLocalTransaction(
+  userId: string,
   input: CreateTransactionInput,
 ): Promise<LocalTransaction> {
   return invoke<LocalTransaction>("create_transaction", {
+    userId,
     input: {
-      account_id: input.accountId,
-      category_id: input.categoryId,
+      accountId: input.accountId,
+      categoryId: input.categoryId,
       name: input.name,
       amount: input.amount,
       kind: input.kind,
-      transaction_date: input.transactionDate,
+      transactionDate: input.transactionDate,
       notes: input.notes,
     },
   });
 }
 
-export async function listLocalTransactions(): Promise<LocalTransaction[]> {
-  return invoke<LocalTransaction[]>("list_transactions");
+export async function listLocalTransactions(
+  userId: string,
+): Promise<LocalTransaction[]> {
+  return invoke<LocalTransaction[]>("list_transactions", { userId });
 }
 
-export async function getLocalSyncStatus(): Promise<SyncStatus | null> {
+export async function getLocalSyncStatus(
+  userId: string,
+): Promise<SyncStatus | null> {
   if (!isNativeApp()) return null;
-  return invoke<SyncStatus>("get_sync_status");
+  return invoke<SyncStatus>("get_sync_status", { userId });
 }
 
-function payloadToRemote(payload: LocalTransaction) {
+function accountPayloadToRemote(payload: LocalAccount, userId: string) {
   return {
     id: payload.id,
+    user_id: userId,
+    name: payload.name,
+    type: payload.type,
+    opening_balance: payload.opening_balance,
+    currency: payload.currency,
+    sync_version: payload.sync_version,
+    deleted_at: payload.deleted_at,
+    updated_at: payload.updated_at,
+  };
+}
+
+function transactionPayloadToRemote(
+  payload: LocalTransaction,
+  userId: string,
+) {
+  return {
+    id: payload.id,
+    user_id: userId,
     account_id: payload.account_id,
     category_id: payload.category_id,
     name: payload.name,
@@ -95,24 +147,134 @@ function payloadToRemote(payload: LocalTransaction) {
   };
 }
 
-export async function syncPendingMutations(): Promise<number> {
+async function pullRemoteState(userId: string): Promise<void> {
+  const accountsResult = await supabase
+    .from("accounts")
+    .select(
+      "id, user_id, name, type, opening_balance, currency, sync_version, deleted_at, created_at, updated_at",
+    )
+    .eq("user_id", userId)
+    .is("deleted_at", null);
+
+  if (accountsResult.error) throw accountsResult.error;
+  if (accountsResult.data && accountsResult.data.length > 0) {
+    await invoke("upsert_remote_accounts", {
+      userId,
+      accounts: accountsResult.data,
+    });
+  }
+
+  const transactionsResult = await supabase
+    .from("transactions")
+    .select(
+      "id, user_id, account_id, category_id, name, amount, kind, transaction_date, notes, sync_version, deleted_at, conflict_state, created_at, updated_at",
+    )
+    .eq("user_id", userId)
+    .is("deleted_at", null);
+
+  if (transactionsResult.error) throw transactionsResult.error;
+  if (transactionsResult.data && transactionsResult.data.length > 0) {
+    await invoke("upsert_remote_transactions", {
+      userId,
+      transactions: transactionsResult.data,
+    });
+  }
+}
+
+async function ensureRemoteAccountExists(
+  userId: string,
+  accountId: string,
+): Promise<boolean> {
+  const remoteAccount = await supabase
+    .from("accounts")
+    .select("id")
+    .eq("id", accountId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (remoteAccount.error) throw remoteAccount.error;
+  if (remoteAccount.data) return true;
+
+  const localAccounts = await listLocalAccounts(userId);
+  const matching = localAccounts.find((account) => account.id === accountId);
+  if (!matching) return false;
+
+  const upsertResult = await supabase
+    .from("accounts")
+    .upsert(accountPayloadToRemote(matching, userId), { onConflict: "id" });
+
+  if (upsertResult.error) throw upsertResult.error;
+  return true;
+}
+
+export async function syncPendingMutations(
+  expectedUserId?: string,
+): Promise<number> {
   if (!isNativeApp()) return 0;
 
   const sessionResult = await supabase.auth.getSession();
   const session = sessionResult.data.session;
-  if (!session) return 0;
+  if (!session?.user || !isUserEmailVerified(session.user)) return 0;
 
-  const items = await invoke<SyncOutboxItem[]>("list_pending_sync");
+  const userId = session.user.id;
+  if (expectedUserId && userId !== expectedUserId) return 0;
+
+  await pullRemoteState(userId);
+
+  const items = await invoke<SyncOutboxItem[]>("list_pending_sync", { userId });
   let synced = 0;
 
   for (const item of items) {
     try {
-      if (item.entity_type === "transaction" && item.operation === "upsert") {
+      if (item.entity_type === "account" && item.operation === "upsert") {
+        const payload = JSON.parse(item.payload) as LocalAccount;
+        if (!UUID_REGEX.test(payload.id)) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "ID rekening bukan UUID yang valid",
+          });
+          continue;
+        }
+
+        const writeResult = await supabase
+          .from("accounts")
+          .upsert(accountPayloadToRemote(payload, userId), {
+            onConflict: "id",
+          });
+        if (writeResult.error) throw writeResult.error;
+      } else if (
+        item.entity_type === "transaction" &&
+        item.operation === "upsert"
+      ) {
         const payload = JSON.parse(item.payload) as LocalTransaction;
+        if (!UUID_REGEX.test(payload.account_id)) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "Relasi rekening transaksi tidak valid (bukan UUID)",
+          });
+          continue;
+        }
+
+        const parentReady = await ensureRemoteAccountExists(
+          userId,
+          payload.account_id,
+        );
+        if (!parentReady) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "Rekening induk belum tersedia di server",
+          });
+          continue;
+        }
+
         const remoteResult = await supabase
           .from("transactions")
           .select("id, sync_version, updated_at")
           .eq("id", payload.id)
+          .eq("user_id", userId)
           .maybeSingle();
 
         if (remoteResult.error) throw remoteResult.error;
@@ -122,13 +284,14 @@ export async function syncPendingMutations(): Promise<number> {
           remoteResult.data.sync_version > payload.sync_version
         ) {
           await supabase.from("sync_conflicts").insert({
-            user_id: session.user.id,
+            user_id: userId,
             entity_type: "transaction",
             entity_id: payload.id,
             local_payload: payload,
             remote_payload: remoteResult.data,
           });
           await invoke("record_sync_error", {
+            userId,
             outboxId: item.id,
             error: "Konflik sinkronisasi: data remote lebih baru",
           });
@@ -137,23 +300,20 @@ export async function syncPendingMutations(): Promise<number> {
 
         const writeResult = await supabase
           .from("transactions")
-          .upsert(
-            {
-              ...payloadToRemote(payload),
-              user_id: session.user.id,
-            },
-            { onConflict: "id" },
-          );
+          .upsert(transactionPayloadToRemote(payload, userId), {
+            onConflict: "id",
+          });
 
         if (writeResult.error) throw writeResult.error;
       } else {
         continue;
       }
 
-      await invoke("complete_sync_item", { outboxId: item.id });
+      await invoke("complete_sync_item", { userId, outboxId: item.id });
       synced += 1;
     } catch (error) {
       await invoke("record_sync_error", {
+        userId,
         outboxId: item.id,
         error: error instanceof Error ? error.message : String(error),
       });

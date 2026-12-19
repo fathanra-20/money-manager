@@ -311,6 +311,15 @@ describe("financeService CRUD guards", () => {
           is: async () => ({ count: 1, error: null }),
         };
         return chain as never;
+      })
+      .mockImplementationOnce(() => {
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          is: () => chain,
+          like: async () => ({ count: 0, error: null }),
+        };
+        return chain as never;
       });
 
     await expect(deleteFinanceAccount(sampleAccounts[0].id)).rejects.toThrow(

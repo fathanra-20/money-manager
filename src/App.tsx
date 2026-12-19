@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  ChevronDown,
   CircleHelp,
   LayoutDashboard,
   LoaderCircle,
@@ -32,23 +31,35 @@ import { navigate, useRoutePath } from "./lib/router";
 import { getUserDisplayName, getUserInitials } from "./lib/userProfile";
 import {
   AuthRequiredError,
+  buildAnalyticsSnapshot,
   computeAccountSummaries,
+  computeBudgetSummaries,
   createFinanceAccount,
+  createFinanceBudget,
   createFinanceCategory,
   createFinanceTransaction,
   deleteFinanceAccount,
+  deleteFinanceBudget,
   deleteFinanceCategory,
   deleteFinanceTransaction,
   loadDashboardFinanceData,
   updateFinanceAccount,
+  updateFinanceBudget,
   updateFinanceCategory,
   updateFinanceTransaction,
   type AccountSummary,
+  type AnalyticsPeriod,
+  type BudgetSummary,
   type DashboardTransaction,
 } from "./lib/financeService";
-import type { LocalAccount, LocalCategory } from "./lib/localStore";
+import type {
+  LocalAccount,
+  LocalBudget,
+  LocalCategory,
+} from "./lib/localStore";
 import type {
   AccountFormValues,
+  BudgetFormValues,
   CategoryFormValues,
   TransactionFormValues,
 } from "./lib/financeSchemas";
@@ -60,6 +71,8 @@ import { AuthCallbackPage } from "./components/auth/AuthCallbackPage";
 import { UnverifiedEmailPage } from "./components/auth/UnverifiedEmailPage";
 import { AccountModal } from "./components/finance/AccountModal";
 import { AccountsView } from "./components/finance/AccountsView";
+import { BudgetModal } from "./components/finance/BudgetModal";
+import { BudgetsView } from "./components/finance/BudgetsView";
 import { CategoryModal } from "./components/finance/CategoryModal";
 import { CategoriesView } from "./components/finance/CategoriesView";
 import { ConfirmDeleteDialog } from "./components/finance/ConfirmDeleteDialog";
@@ -77,6 +90,7 @@ type DeleteTarget =
   | { kind: "transaction"; item: DashboardTransaction }
   | { kind: "account"; item: AccountSummary }
   | { kind: "category"; item: LocalCategory }
+  | { kind: "budget"; item: BudgetSummary }
   | null;
 
 const navItems: ReadonlyArray<{
@@ -89,6 +103,15 @@ const navItems: ReadonlyArray<{
   { key: "accounts", label: "Dompet", icon: WalletCards },
   { key: "categories", label: "Kategori", icon: Tags },
   { key: "budgets", label: "Anggaran", icon: Target },
+];
+
+const ANALYTICS_PERIOD_OPTIONS: ReadonlyArray<{
+  key: AnalyticsPeriod;
+  label: string;
+}> = [
+  { key: "this_month", label: "Bulan ini" },
+  { key: "6_months", label: "6 bulan" },
+  { key: "12_months", label: "12 bulan" },
 ];
 
 const formatRupiah = (amount: number) =>
@@ -113,6 +136,7 @@ function DashboardView() {
 
   const [accounts, setAccounts] = useState<LocalAccount[]>([]);
   const [categories, setCategories] = useState<LocalCategory[]>([]);
+  const [budgets, setBudgets] = useState<LocalBudget[]>([]);
   const [transactions, setTransactions] = useState<DashboardTransaction[]>([]);
   const [defaultAccountId, setDefaultAccountId] = useState<string | undefined>(
     undefined,
@@ -120,7 +144,8 @@ function DashboardView() {
 
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [period, setPeriod] = useState("Bulan ini");
+  const [analyticsPeriod, setAnalyticsPeriod] =
+    useState<AnalyticsPeriod>("this_month");
   const [syncLabel, setSyncLabel] = useState("Memuat");
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -140,6 +165,9 @@ function DashboardView() {
   const [categoryDefaultKind, setCategoryDefaultKind] = useState<
     "expense" | "income"
   >("expense");
+
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+  const [editingBudget, setEditingBudget] = useState<LocalBudget | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -163,6 +191,7 @@ function DashboardView() {
         if (cancelled) return;
         setAccounts(snapshot.accounts);
         setCategories(snapshot.categories ?? []);
+        setBudgets(snapshot.budgets ?? []);
         setTransactions(snapshot.transactions);
         setDefaultAccountId(snapshot.defaultAccountId);
         setSyncLabel(snapshot.syncStateLabel);
@@ -194,53 +223,48 @@ function DashboardView() {
     [accounts, transactions],
   );
 
-  const openingBalanceTotal = useMemo(
-    () =>
-      accounts.reduce(
-        (sum, account) => sum + Number(account.opening_balance || 0),
-        0,
-      ),
-    [accounts],
+  const budgetSummaries = useMemo(
+    () => computeBudgetSummaries(budgets, categories, transactions),
+    [budgets, categories, transactions],
   );
 
-  const totals = useMemo(() => {
-    const income = transactions
-      .filter((item) => item.type === "income")
-      .reduce((sum, item) => sum + item.amount, 0);
-    const expense = transactions
-      .filter((item) => item.type === "expense")
-      .reduce((sum, item) => sum + item.amount, 0);
-    return {
-      income,
-      expense,
-      balance: accounts.length > 0 ? totalBalance : openingBalanceTotal + income - expense,
-    };
-  }, [accounts.length, openingBalanceTotal, totalBalance, transactions]);
+  const analytics = useMemo(
+    () => buildAnalyticsSnapshot(accounts, transactions, analyticsPeriod),
+    [accounts, transactions, analyticsPeriod],
+  );
 
-  const chartData = useMemo(() => {
-    const byMonth = new Map<string, number>();
-    let running = openingBalanceTotal;
-    const chronological = [...transactions].sort((a, b) =>
-      a.date.localeCompare(b.date),
+  const allTimeExpense = useMemo(
+    () =>
+      transactions
+        .filter((item) => item.type === "expense")
+        .reduce((sum, item) => sum + item.amount, 0),
+    [transactions],
+  );
+
+  const aggregateBudget = useMemo(() => {
+    const totalLimit = budgetSummaries.reduce(
+      (sum, item) => sum + item.amount,
+      0,
     );
-    for (const item of chronological) {
-      running += item.type === "income" ? item.amount : -item.amount;
-      const monthKey = item.date.slice(0, 7);
-      byMonth.set(monthKey, Number((running / 1_000_000).toFixed(2)));
-    }
-    if (byMonth.size === 0) {
-      return [
-        {
-          month: "Saat ini",
-          balance: Number((openingBalanceTotal / 1_000_000).toFixed(2)),
-        },
-      ];
-    }
-    return Array.from(byMonth.entries()).map(([month, balance]) => ({
-      month,
-      balance,
-    }));
-  }, [openingBalanceTotal, transactions]);
+    const totalSpent = budgetSummaries.reduce(
+      (sum, item) => sum + item.spentAmount,
+      0,
+    );
+    const percentUsed = totalLimit > 0 ? (totalSpent / totalLimit) * 100 : 0;
+    const status =
+      percentUsed > 100 ? "exceeded" : percentUsed >= 80 ? "warning" : "safe";
+    const exceededCount = budgetSummaries.filter(
+      (item) => item.status === "exceeded",
+    ).length;
+    return {
+      totalLimit,
+      totalSpent,
+      percentUsed,
+      progressPercent: Math.min(100, Math.max(0, percentUsed)),
+      status,
+      exceededCount,
+    };
+  }, [budgetSummaries]);
 
   const expenseByCategory = useMemo(() => {
     const map = new Map<
@@ -279,7 +303,8 @@ function DashboardView() {
       amount: values.amount,
       kind: values.kind,
       accountId: values.accountId,
-      categoryId: values.categoryId || null,
+      toAccountId: values.kind === "transfer" ? values.toAccountId || null : null,
+      categoryId: values.kind === "transfer" ? null : values.categoryId || null,
       transactionDate: values.transactionDate,
       notes: values.notes?.trim() ? values.notes.trim() : null,
     };
@@ -333,11 +358,17 @@ function DashboardView() {
           ),
         );
         setTransactions((items) =>
-          items.map((tx) =>
-            tx.accountId === editingAccount.id
-              ? { ...tx, accountName: result.account.name }
-              : tx,
-          ),
+          items.map((tx) => ({
+            ...tx,
+            accountName:
+              tx.accountId === editingAccount.id
+                ? result.account.name
+                : tx.accountName,
+            toAccountName:
+              tx.toAccountId === editingAccount.id
+                ? result.account.name
+                : tx.toAccountName,
+          })),
         );
         setSyncLabel(result.syncStateLabel);
       } else {
@@ -398,6 +429,40 @@ function DashboardView() {
     }
   }
 
+  async function handleSaveBudget(values: BudgetFormValues) {
+    const payload = {
+      name: values.name,
+      categoryId: values.categoryId || null,
+      amount: values.amount,
+      periodType: values.periodType,
+      startsAt: values.startsAt,
+      endsAt: values.endsAt?.trim() ? values.endsAt.trim() : null,
+    };
+
+    try {
+      if (editingBudget) {
+        const result = await updateFinanceBudget(editingBudget.id, payload);
+        setBudgets((items) =>
+          items.map((item) =>
+            item.id === editingBudget.id ? result.budget : item,
+          ),
+        );
+        setSyncLabel(result.syncStateLabel);
+      } else {
+        const result = await createFinanceBudget(payload);
+        setBudgets((items) => [result.budget, ...items]);
+        setSyncLabel(result.syncStateLabel);
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        setBudgetModalOpen(false);
+        void signOut();
+        return;
+      }
+      throw error;
+    }
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget) return;
     setIsDeleting(true);
@@ -419,6 +484,12 @@ function DashboardView() {
           }
           return next;
         });
+        setSyncLabel(result.syncStateLabel);
+      } else if (deleteTarget.kind === "budget") {
+        const result = await deleteFinanceBudget(deleteTarget.item.id);
+        setBudgets((items) =>
+          items.filter((item) => item.id !== deleteTarget.item.id),
+        );
         setSyncLabel(result.syncStateLabel);
       } else {
         const result = await deleteFinanceCategory(deleteTarget.item.id);
@@ -472,7 +543,7 @@ function DashboardView() {
       title: "Kategori",
     },
     budgets: {
-      overline: "Distribusi pengeluaran",
+      overline: "Kontrol batas pengeluaran",
       title: "Anggaran",
     },
   };
@@ -494,6 +565,13 @@ function DashboardView() {
           deleteTarget.item.transactionCount > 0
             ? `Dompet ini masih memiliki ${deleteTarget.item.transactionCount} transaksi aktif. Pindahkan atau hapus transaksi terkait terlebih dahulu.`
             : undefined,
+      };
+    }
+    if (deleteTarget.kind === "budget") {
+      return {
+        title: "Hapus anggaran?",
+        description: `Anggaran "${deleteTarget.item.name}" sebesar ${formatRupiah(deleteTarget.item.amount)} akan dihapus dari daftar aktif Anda.`,
+        warning: undefined,
       };
     }
     return {
@@ -626,7 +704,7 @@ function DashboardView() {
                     </span>
                   </div>
                   <strong className="balance-value">
-                    {formatRupiah(totals.balance)}
+                    {formatRupiah(totalBalance)}
                   </strong>
                   <div className="balance-footer">
                     <span>Dari {accounts.length} rekening</span>
@@ -645,7 +723,10 @@ function DashboardView() {
                   </span>
                   <div>
                     <p>Pemasukan</p>
-                    <strong>{formatRupiah(totals.income)}</strong>
+                    <strong>{formatRupiah(analytics.periodIncome)}</strong>
+                    <small className="metric-sub">
+                      {analytics.windowLabel}
+                    </small>
                   </div>
                 </article>
 
@@ -655,38 +736,52 @@ function DashboardView() {
                   </span>
                   <div>
                     <p>Pengeluaran</p>
-                    <strong>{formatRupiah(totals.expense)}</strong>
+                    <strong>{formatRupiah(analytics.periodExpense)}</strong>
+                    <small className="metric-sub">
+                      {analytics.windowLabel}
+                    </small>
                   </div>
                 </article>
               </div>
 
               <div className="content-grid">
                 <article className="panel cashflow-panel">
-                  <div className="panel-heading">
+                  <div className="panel-heading panel-heading--wrap">
                     <div>
                       <p className="overline">Arus kas</p>
                       <h2>Pergerakan saldo</h2>
                     </div>
-                    <button
-                      className="period-button"
-                      type="button"
-                      onClick={() =>
-                        setPeriod(
-                          period === "Bulan ini" ? "12 bulan" : "Bulan ini",
-                        )
-                      }
+                    <div
+                      className="period-segmented"
+                      role="tablist"
+                      aria-label="Periode grafik arus kas"
                     >
-                      {period} <ChevronDown size={15} />
-                    </button>
+                      {ANALYTICS_PERIOD_OPTIONS.map((option) => (
+                        <button
+                          key={option.key}
+                          type="button"
+                          role="tab"
+                          aria-selected={analyticsPeriod === option.key}
+                          className={
+                            analyticsPeriod === option.key
+                              ? "period-seg-btn period-seg-btn--active"
+                              : "period-seg-btn"
+                          }
+                          onClick={() => setAnalyticsPeriod(option.key)}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div
                     className="chart-wrap"
                     role="img"
-                    aria-label="Grafik pergerakan saldo akun"
+                    aria-label={`Grafik pergerakan saldo ${analytics.windowLabel}`}
                   >
                     <ResponsiveContainer width="100%" height="100%">
                       <AreaChart
-                        data={chartData}
+                        data={analytics.points}
                         margin={{ top: 12, right: 4, bottom: 0, left: -18 }}
                       >
                         <defs>
@@ -710,7 +805,7 @@ function DashboardView() {
                           </linearGradient>
                         </defs>
                         <XAxis
-                          dataKey="month"
+                          dataKey="label"
                           axisLine={false}
                           tickLine={false}
                           tick={{ fill: "#8a9099", fontSize: 12 }}
@@ -740,19 +835,79 @@ function DashboardView() {
                   <div className="panel-heading">
                     <div>
                       <p className="overline">Anggaran</p>
-                      <h2>Ringkasan belanja</h2>
+                      <h2>
+                        {budgetSummaries.length > 0
+                          ? "Progres periode ini"
+                          : "Ringkasan belanja"}
+                      </h2>
                     </div>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => {
+                        setActiveTab("budgets");
+                        if (budgetSummaries.length === 0) {
+                          setEditingBudget(null);
+                          setBudgetModalOpen(true);
+                        }
+                      }}
+                    >
+                      {budgetSummaries.length > 0 ? "Kelola" : "Buat anggaran"}{" "}
+                      <ArrowUpRight size={14} />
+                    </button>
                   </div>
-                  <div className="budget-amount">
-                    <strong>{formatRupiah(totals.expense)}</strong>
-                    <span>Total pengeluaran tercatat</span>
-                  </div>
-                  <div className="budget-foot">
-                    <span>
-                      <i className="legend-dot" /> Akun aktif: {accounts.length}
-                    </span>
-                    <strong>{transactions.length} transaksi</strong>
-                  </div>
+
+                  {budgetSummaries.length > 0 ? (
+                    <>
+                      <div className="budget-amount">
+                        <strong>
+                          {formatRupiah(aggregateBudget.totalSpent)}
+                        </strong>
+                        <span>
+                          dari {formatRupiah(aggregateBudget.totalLimit)}
+                        </span>
+                      </div>
+                      <div
+                        className="progress-track"
+                        role="progressbar"
+                        aria-label="Progres total anggaran aktif"
+                        aria-valuenow={Math.round(aggregateBudget.percentUsed)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                      >
+                        <span
+                          className={`progress-fill--${aggregateBudget.status}`}
+                          style={{
+                            width: `${aggregateBudget.progressPercent}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="budget-foot">
+                        <span
+                          className={`budget-status-text budget-status-text--${aggregateBudget.status}`}
+                        >
+                          {aggregateBudget.exceededCount > 0
+                            ? `${aggregateBudget.exceededCount} anggaran melebihi batas`
+                            : `${Math.round(aggregateBudget.percentUsed)}% terpakai`}
+                        </span>
+                        <strong>{budgetSummaries.length} anggaran</strong>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="budget-amount">
+                        <strong>{formatRupiah(allTimeExpense)}</strong>
+                        <span>Total pengeluaran tercatat</span>
+                      </div>
+                      <div className="budget-foot">
+                        <span>
+                          <i className="legend-dot" /> Akun aktif:{" "}
+                          {accounts.length}
+                        </span>
+                        <strong>{transactions.length} transaksi</strong>
+                      </div>
+                    </>
+                  )}
                 </article>
               </div>
 
@@ -796,7 +951,7 @@ function DashboardView() {
                         <span
                           className={`transaction-icon transaction-icon--${item.type}`}
                           style={
-                            item.categoryColor
+                            item.categoryColor && item.type !== "transfer"
                               ? {
                                   backgroundColor: `${item.categoryColor}20`,
                                   color: item.categoryColor,
@@ -809,7 +964,9 @@ function DashboardView() {
                         <div className="transaction-name">
                           <strong>{item.name}</strong>
                           <span>
-                            {item.category} · {item.accountName}
+                            {item.type === "transfer"
+                              ? `${item.accountName} → ${item.toAccountName ?? "Dompet tujuan"}`
+                              : `${item.category} · ${item.accountName}`}
                           </span>
                         </div>
                         <span className="transaction-date">{item.date}</span>
@@ -817,10 +974,16 @@ function DashboardView() {
                           className={
                             item.type === "income"
                               ? "amount amount--income"
-                              : "amount"
+                              : item.type === "transfer"
+                                ? "amount amount--transfer"
+                                : "amount"
                           }
                         >
-                          {item.type === "income" ? "+" : "-"}
+                          {item.type === "income"
+                            ? "+"
+                            : item.type === "transfer"
+                              ? "⇄ "
+                              : "-"}
                           {formatRupiah(item.amount)}
                         </strong>
                         <div className="row-actions">
@@ -919,65 +1082,26 @@ function DashboardView() {
           )}
 
           {activeTab === "budgets" && (
-            <article className="panel budgets-preview-panel">
-              <div className="panel-heading">
-                <div>
-                  <p className="overline">Ringkasan per kategori</p>
-                  <h2>Pengeluaran tercatat</h2>
-                </div>
-                <button
-                  type="button"
-                  className="text-button"
-                  onClick={() => setActiveTab("categories")}
-                >
-                  Kelola kategori <ArrowUpRight size={14} />
-                </button>
-              </div>
-              <p className="budgets-note">
-                Pengaturan batas anggaran bulanan per kategori akan tersedia
-                pada tahap berikutnya. Berikut distribusi pengeluaran dari data
-                transaksi aktif Anda saat ini.
-              </p>
-              {expenseByCategory.length === 0 ? (
-                <div className="empty-state">
-                  <p>Belum ada pengeluaran tercatat untuk dirangkum.</p>
-                </div>
-              ) : (
-                <div className="budget-breakdown-list">
-                  {expenseByCategory.map((item) => {
-                    const share =
-                      totals.expense > 0
-                        ? Math.round((item.amount / totals.expense) * 100)
-                        : 0;
-                    return (
-                      <div className="budget-breakdown-row" key={item.name}>
-                        <div className="budget-breakdown-head">
-                          <span className="budget-breakdown-label">
-                            <i
-                              className="category-dot category-dot--sm"
-                              style={{ backgroundColor: item.color }}
-                            />
-                            <strong>{item.name}</strong>
-                            <small>{item.count} transaksi</small>
-                          </span>
-                          <strong>
-                            {formatRupiah(item.amount)} ({share}%)
-                          </strong>
-                        </div>
-                        <div className="progress-track">
-                          <span
-                            style={{
-                              width: `${share}%`,
-                              backgroundColor: item.color,
-                            }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </article>
+            <BudgetsView
+              summaries={budgetSummaries}
+              expenseBreakdown={expenseByCategory}
+              totalExpense={allTimeExpense}
+              isLoading={isLoadingData}
+              formatRupiah={formatRupiah}
+              onAdd={() => {
+                setEditingBudget(null);
+                setBudgetModalOpen(true);
+              }}
+              onEdit={(budget) => {
+                setEditingBudget(budget);
+                setBudgetModalOpen(true);
+              }}
+              onDelete={(budget) => {
+                setDeleteError(null);
+                setDeleteTarget({ kind: "budget", item: budget });
+              }}
+              onManageCategories={() => setActiveTab("categories")}
+            />
           )}
         </section>
       </main>
@@ -1005,6 +1129,14 @@ function DashboardView() {
         defaultKind={categoryDefaultKind}
         onClose={() => setCategoryModalOpen(false)}
         onSubmit={handleSaveCategory}
+      />
+
+      <BudgetModal
+        isOpen={budgetModalOpen}
+        editingBudget={editingBudget}
+        categories={categories}
+        onClose={() => setBudgetModalOpen(false)}
+        onSubmit={handleSaveBudget}
       />
 
       <ConfirmDeleteDialog

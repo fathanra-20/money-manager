@@ -3,28 +3,51 @@ import { supabase } from "./supabase";
 import { isUserEmailVerified } from "./userProfile";
 import {
   createLocalAccount,
+  createLocalBudget,
   createLocalCategory,
   createLocalTransaction,
   deleteLocalAccount,
+  deleteLocalBudget,
   deleteLocalCategory,
   deleteLocalTransaction,
   ensureLocalDefaultAccount,
   ensureLocalDefaultCategories,
   isNativeApp,
   listLocalAccounts,
+  listLocalBudgets,
   listLocalCategories,
   listLocalTransactions,
   syncPendingMutations,
   updateLocalAccount,
+  updateLocalBudget,
   updateLocalCategory,
   updateLocalTransaction,
   type LocalAccount,
+  type LocalBudget,
   type LocalCategory,
   type LocalTransaction,
 } from "./localStore";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const TRANSFER_PREFIX_REGEX =
+  /^\[transfer:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]\s*(.*)$/is;
+
+const SHORT_MONTHS_ID = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "Mei",
+  "Jun",
+  "Jul",
+  "Agu",
+  "Sep",
+  "Okt",
+  "Nov",
+  "Des",
+] as const;
 
 export const STARTER_CATEGORIES: ReadonlyArray<{
   name: string;
@@ -52,13 +75,15 @@ export type DashboardTransaction = {
   id: string;
   accountId: string;
   accountName: string;
+  toAccountId?: string | null;
+  toAccountName?: string | null;
   categoryId: string | null;
   category: string;
   categoryColor: string | null;
   name: string;
   date: string;
   amount: number;
-  type: "income" | "expense";
+  type: "income" | "expense" | "transfer";
   notes: string | null;
   syncVersion: number;
   icon: string;
@@ -67,6 +92,7 @@ export type DashboardTransaction = {
 export type DashboardFinanceSnapshot = {
   accounts: LocalAccount[];
   categories?: LocalCategory[];
+  budgets?: LocalBudget[];
   transactions: DashboardTransaction[];
   defaultAccountId: string;
   openingBalanceTotal: number;
@@ -80,6 +106,37 @@ export type AccountSummary = LocalAccount & {
   transactionCount: number;
 };
 
+export type BudgetStatus = "safe" | "warning" | "exceeded";
+
+export type BudgetSummary = LocalBudget & {
+  categoryName: string;
+  categoryColor: string;
+  spentAmount: number;
+  remainingAmount: number;
+  percentUsed: number;
+  progressPercent: number;
+  status: BudgetStatus;
+  windowStart: string;
+  windowEnd: string;
+  daysRemaining: number;
+};
+
+export type AnalyticsPeriod = "this_month" | "6_months" | "12_months";
+
+export type AnalyticsPoint = {
+  label: string;
+  balance: number;
+  income: number;
+  expense: number;
+};
+
+export type AnalyticsSnapshot = {
+  points: AnalyticsPoint[];
+  periodIncome: number;
+  periodExpense: number;
+  windowLabel: string;
+};
+
 export type TransactionPeriodFilter =
   | "all"
   | "this_month"
@@ -88,7 +145,7 @@ export type TransactionPeriodFilter =
 
 export type TransactionFilters = {
   query: string;
-  kind: "all" | "income" | "expense";
+  kind: "all" | "income" | "expense" | "transfer";
   accountId: string;
   categoryId: string;
   period: TransactionPeriodFilter;
@@ -108,11 +165,21 @@ export type SaveCategoryRequest = {
   color: string;
 };
 
+export type SaveBudgetRequest = {
+  name: string;
+  categoryId: string | null;
+  amount: number;
+  periodType: LocalBudget["period_type"];
+  startsAt: string;
+  endsAt: string | null;
+};
+
 export type SaveTransactionRequest = {
   name: string;
   amount: number;
-  kind: "income" | "expense";
+  kind: "income" | "expense" | "transfer";
   accountId: string;
+  toAccountId?: string | null;
   categoryId: string | null;
   transactionDate: string;
   notes: string | null;
@@ -130,8 +197,48 @@ const ACCOUNT_SELECT =
   "id, user_id, name, type, opening_balance, currency, sync_version, deleted_at, created_at, updated_at";
 const CATEGORY_SELECT =
   "id, user_id, name, kind, color, icon, sync_version, deleted_at, created_at, updated_at";
+const BUDGET_SELECT =
+  "id, user_id, category_id, name, amount, period_type, starts_at, ends_at, sync_version, deleted_at, created_at, updated_at";
 const TRANSACTION_SELECT =
   "id, user_id, account_id, category_id, name, amount, kind, transaction_date, notes, sync_version, deleted_at, conflict_state, created_at, updated_at";
+
+export function encodeTransferNotes(
+  toAccountId: string,
+  notes: string | null,
+): string {
+  const cleanNote = notes?.trim() ?? "";
+  return cleanNote
+    ? `[transfer:${toAccountId}] ${cleanNote}`
+    : `[transfer:${toAccountId}]`;
+}
+
+export function decodeTransferNotes(
+  kind: string,
+  rawNotes: string | null,
+): { toAccountId: string | null; cleanNotes: string | null } {
+  if (kind !== "transfer" || !rawNotes) {
+    const trimmed = rawNotes?.trim() ?? "";
+    return {
+      toAccountId: null,
+      cleanNotes: trimmed.length > 0 ? trimmed : null,
+    };
+  }
+
+  const match = rawNotes.match(TRANSFER_PREFIX_REGEX);
+  if (!match) {
+    const trimmed = rawNotes.trim();
+    return {
+      toAccountId: null,
+      cleanNotes: trimmed.length > 0 ? trimmed : null,
+    };
+  }
+
+  const cleanNote = match[2].trim();
+  return {
+    toAccountId: match[1].toLowerCase(),
+    cleanNotes: cleanNote.length > 0 ? cleanNote : null,
+  };
+}
 
 export async function requireVerifiedSessionUser(): Promise<User> {
   const { data, error } = await supabase.auth.getSession();
@@ -155,11 +262,36 @@ export function mapTransactionToDashboard(
   categoryMap?: Map<string, LocalCategory>,
 ): DashboardTransaction {
   const account = accountMap?.get(row.account_id);
+  const { toAccountId, cleanNotes } = decodeTransferNotes(row.kind, row.notes);
+
+  if (row.kind === "transfer") {
+    const toAccount = toAccountId ? accountMap?.get(toAccountId) : undefined;
+    return {
+      id: row.id,
+      accountId: row.account_id,
+      accountName: account?.name ?? "Dompet asal",
+      toAccountId,
+      toAccountName: toAccount?.name ?? "Dompet tujuan",
+      categoryId: null,
+      category: "Transfer antar-dompet",
+      categoryColor: "#3158d4",
+      name: row.name,
+      date: row.transaction_date,
+      amount: Number(row.amount),
+      type: "transfer",
+      notes: cleanNotes,
+      syncVersion: Number(row.sync_version ?? 1),
+      icon: "⇄",
+    };
+  }
+
   const category = row.category_id ? categoryMap?.get(row.category_id) : undefined;
   return {
     id: row.id,
     accountId: row.account_id,
     accountName: account?.name ?? "Dompet",
+    toAccountId: null,
+    toAccountName: null,
     categoryId: row.category_id,
     category: category?.name ?? "Tanpa kategori",
     categoryColor: category?.color ?? null,
@@ -167,7 +299,7 @@ export function mapTransactionToDashboard(
     date: row.transaction_date,
     amount: Number(row.amount),
     type: row.kind === "income" ? "income" : "expense",
-    notes: row.notes?.trim() ? row.notes.trim() : null,
+    notes: cleanNotes,
     syncVersion: Number(row.sync_version ?? 1),
     icon: buildIcon(row.name),
   };
@@ -183,14 +315,35 @@ export function computeAccountSummaries(
   >();
 
   for (const tx of transactions) {
-    const entry = stats.get(tx.accountId) ?? { income: 0, expense: 0, count: 0 };
+    const sourceEntry = stats.get(tx.accountId) ?? {
+      income: 0,
+      expense: 0,
+      count: 0,
+    };
     if (tx.type === "income") {
-      entry.income += tx.amount;
+      sourceEntry.income += tx.amount;
+      sourceEntry.count += 1;
+      stats.set(tx.accountId, sourceEntry);
+    } else if (tx.type === "expense") {
+      sourceEntry.expense += tx.amount;
+      sourceEntry.count += 1;
+      stats.set(tx.accountId, sourceEntry);
     } else {
-      entry.expense += tx.amount;
+      // Transfer moves funds out of source and into destination; net consolidated balance is unchanged.
+      sourceEntry.expense += tx.amount;
+      sourceEntry.count += 1;
+      stats.set(tx.accountId, sourceEntry);
+      if (tx.toAccountId) {
+        const destEntry = stats.get(tx.toAccountId) ?? {
+          income: 0,
+          expense: 0,
+          count: 0,
+        };
+        destEntry.income += tx.amount;
+        destEntry.count += 1;
+        stats.set(tx.toAccountId, destEntry);
+      }
     }
-    entry.count += 1;
-    stats.set(tx.accountId, entry);
   }
 
   const summaries: AccountSummary[] = accounts.map((account) => {
@@ -220,6 +373,250 @@ function formatDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+function parseDateKeyUtc(dateKey: string): Date {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(y || 2026, (m || 1) - 1, d || 1));
+}
+
+function diffDaysInclusive(fromKey: string, toKey: string): number {
+  if (fromKey > toKey) return 0;
+  const ms =
+    parseDateKeyUtc(toKey).getTime() - parseDateKeyUtc(fromKey).getTime();
+  return Math.floor(ms / 86_400_000) + 1;
+}
+
+export function resolveBudgetCycleWindow(
+  budget: Pick<LocalBudget, "period_type" | "starts_at" | "ends_at">,
+  nowDate: Date = new Date(),
+): { windowStart: string; windowEnd: string; daysRemaining: number } {
+  const todayKey = formatDateKey(nowDate);
+  let cycleStart = budget.starts_at;
+  let cycleEnd = budget.ends_at || budget.starts_at;
+
+  if (budget.period_type === "monthly") {
+    const year = nowDate.getFullYear();
+    const month = nowDate.getMonth();
+    cycleStart = formatDateKey(new Date(year, month, 1));
+    cycleEnd = formatDateKey(new Date(year, month + 1, 0));
+  } else if (budget.period_type === "weekly") {
+    const dayOfWeek = nowDate.getDay(); // 0 = Sunday
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const monday = new Date(
+      nowDate.getFullYear(),
+      nowDate.getMonth(),
+      nowDate.getDate() + diffToMonday,
+    );
+    const sunday = new Date(
+      monday.getFullYear(),
+      monday.getMonth(),
+      monday.getDate() + 6,
+    );
+    cycleStart = formatDateKey(monday);
+    cycleEnd = formatDateKey(sunday);
+  } else if (budget.period_type === "yearly") {
+    const year = nowDate.getFullYear();
+    cycleStart = `${year}-01-01`;
+    cycleEnd = `${year}-12-31`;
+  }
+
+  let windowStart = cycleStart;
+  let windowEnd = cycleEnd;
+  if (budget.period_type !== "custom") {
+    if (budget.starts_at > windowStart) {
+      windowStart = budget.starts_at;
+    }
+    if (budget.ends_at && budget.ends_at < windowEnd) {
+      windowEnd = budget.ends_at;
+    }
+  }
+
+  const daysRemaining =
+    todayKey > windowEnd ? 0 : diffDaysInclusive(todayKey, windowEnd);
+
+  return { windowStart, windowEnd, daysRemaining };
+}
+
+export function computeBudgetSummaries(
+  budgets: LocalBudget[],
+  categories: LocalCategory[],
+  transactions: DashboardTransaction[],
+  nowDate: Date = new Date(),
+): BudgetSummary[] {
+  const categoryMap = new Map(categories.map((cat) => [cat.id, cat]));
+
+  return budgets.map((budget) => {
+    const category = budget.category_id
+      ? categoryMap.get(budget.category_id)
+      : undefined;
+    const { windowStart, windowEnd, daysRemaining } = resolveBudgetCycleWindow(
+      budget,
+      nowDate,
+    );
+
+    const spentAmount = transactions
+      .filter((tx) => {
+        if (tx.type !== "expense") return false;
+        if (tx.date < windowStart || tx.date > windowEnd) return false;
+        if (budget.category_id) {
+          return tx.categoryId === budget.category_id;
+        }
+        return true;
+      })
+      .reduce((sum, tx) => sum + tx.amount, 0);
+
+    const limit = Math.max(1, Number(budget.amount || 0));
+    const remainingAmount = limit - spentAmount;
+    const percentUsed = (spentAmount / limit) * 100;
+    const progressPercent = Math.min(100, Math.max(0, percentUsed));
+    const status: BudgetStatus =
+      percentUsed > 100 ? "exceeded" : percentUsed >= 80 ? "warning" : "safe";
+
+    return {
+      ...budget,
+      categoryName: category?.name ?? (budget.category_id ? "Kategori terhapus" : "Semua pengeluaran"),
+      categoryColor: category?.color ?? "#3158d4",
+      spentAmount,
+      remainingAmount,
+      percentUsed,
+      progressPercent,
+      status,
+      windowStart,
+      windowEnd,
+      daysRemaining,
+    };
+  });
+}
+
+export function buildAnalyticsSnapshot(
+  accounts: LocalAccount[],
+  transactions: DashboardTransaction[],
+  period: AnalyticsPeriod,
+  nowDate: Date = new Date(),
+): AnalyticsSnapshot {
+  const openingTotal = accounts.reduce(
+    (sum, account) => sum + Number(account.opening_balance || 0),
+    0,
+  );
+  // Only income and expense alter consolidated net balance; transfers cancel out.
+  const cashflowItems = transactions.filter(
+    (tx) => tx.type === "income" || tx.type === "expense",
+  );
+
+  if (period === "this_month") {
+    const year = nowDate.getFullYear();
+    const month = nowDate.getMonth();
+    const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+    const startOfMonth = `${monthPrefix}-01`;
+    const todayDay = nowDate.getDate();
+
+    let running = openingTotal;
+    for (const tx of cashflowItems) {
+      if (tx.date < startOfMonth) {
+        running += tx.type === "income" ? tx.amount : -tx.amount;
+      }
+    }
+
+    const dailyIncome = new Map<string, number>();
+    const dailyExpense = new Map<string, number>();
+    let periodIncome = 0;
+    let periodExpense = 0;
+
+    for (const tx of cashflowItems) {
+      if (tx.date.startsWith(monthPrefix)) {
+        if (tx.type === "income") {
+          periodIncome += tx.amount;
+          dailyIncome.set(tx.date, (dailyIncome.get(tx.date) ?? 0) + tx.amount);
+        } else {
+          periodExpense += tx.amount;
+          dailyExpense.set(
+            tx.date,
+            (dailyExpense.get(tx.date) ?? 0) + tx.amount,
+          );
+        }
+      }
+    }
+
+    const points: AnalyticsPoint[] = [];
+    for (let day = 1; day <= todayDay; day += 1) {
+      const dateKey = `${monthPrefix}-${String(day).padStart(2, "0")}`;
+      const inc = dailyIncome.get(dateKey) ?? 0;
+      const exp = dailyExpense.get(dateKey) ?? 0;
+      running += inc - exp;
+      points.push({
+        label: `${day} ${SHORT_MONTHS_ID[month]}`,
+        balance: Number((running / 1_000_000).toFixed(2)),
+        income: inc,
+        expense: exp,
+      });
+    }
+
+    return {
+      points,
+      periodIncome,
+      periodExpense,
+      windowLabel: "Bulan ini",
+    };
+  }
+
+  const monthCount = period === "6_months" ? 6 : 12;
+  const buckets: Array<{
+    key: string;
+    label: string;
+    income: number;
+    expense: number;
+  }> = [];
+
+  for (let offset = monthCount - 1; offset >= 0; offset -= 1) {
+    const dt = new Date(nowDate.getFullYear(), nowDate.getMonth() - offset, 1);
+    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+    const label =
+      monthCount === 12
+        ? `${SHORT_MONTHS_ID[dt.getMonth()]} ${String(dt.getFullYear()).slice(2)}`
+        : SHORT_MONTHS_ID[dt.getMonth()];
+    buckets.push({ key, label, income: 0, expense: 0 });
+  }
+
+  const firstMonthKey = buckets[0].key;
+  const bucketMap = new Map(buckets.map((bucket) => [bucket.key, bucket]));
+  let running = openingTotal;
+  let periodIncome = 0;
+  let periodExpense = 0;
+
+  for (const tx of cashflowItems) {
+    const txMonth = tx.date.slice(0, 7);
+    if (txMonth < firstMonthKey) {
+      running += tx.type === "income" ? tx.amount : -tx.amount;
+      continue;
+    }
+    const bucket = bucketMap.get(txMonth);
+    if (!bucket) continue;
+    if (tx.type === "income") {
+      bucket.income += tx.amount;
+      periodIncome += tx.amount;
+    } else {
+      bucket.expense += tx.amount;
+      periodExpense += tx.amount;
+    }
+  }
+
+  const points: AnalyticsPoint[] = buckets.map((bucket) => {
+    running += bucket.income - bucket.expense;
+    return {
+      label: bucket.label,
+      balance: Number((running / 1_000_000).toFixed(2)),
+      income: bucket.income,
+      expense: bucket.expense,
+    };
+  });
+
+  return {
+    points,
+    periodIncome,
+    periodExpense,
+    windowLabel: period === "6_months" ? "6 bulan terakhir" : "12 bulan terakhir",
+  };
+}
+
 export function filterTransactions(
   transactions: DashboardTransaction[],
   filters: TransactionFilters,
@@ -237,7 +634,11 @@ export function filterTransactions(
       return false;
     }
 
-    if (filters.accountId !== "all" && tx.accountId !== filters.accountId) {
+    if (
+      filters.accountId !== "all" &&
+      tx.accountId !== filters.accountId &&
+      tx.toAccountId !== filters.accountId
+    ) {
       return false;
     }
 
@@ -264,6 +665,7 @@ export function filterTransactions(
         tx.name,
         tx.category,
         tx.accountName,
+        tx.toAccountName ?? "",
         tx.notes ?? "",
       ]
         .join(" ")
@@ -321,7 +723,6 @@ async function ensureRemoteDefaultAccount(
 async function ensureRemoteDefaultCategories(
   userId: string,
 ): Promise<LocalCategory[]> {
-  // Count ALL rows (including soft-deleted) so deleted starter categories are not re-seeded.
   const countResult = await supabase
     .from("categories")
     .select("id", { count: "exact", head: true })
@@ -377,9 +778,12 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
       }
     }
 
-    const accounts = await listLocalAccounts(user.id);
-    const categories = await listLocalCategories(user.id);
-    const rawTransactions = await listLocalTransactions(user.id);
+    const [accounts, categories, budgets, rawTransactions] = await Promise.all([
+      listLocalAccounts(user.id),
+      listLocalCategories(user.id),
+      listLocalBudgets(user.id),
+      listLocalTransactions(user.id),
+    ]);
 
     const accountMap = new Map(accounts.map((item) => [item.id, item]));
     const categoryMap = new Map(categories.map((item) => [item.id, item]));
@@ -387,6 +791,7 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
     return {
       accounts,
       categories,
+      budgets,
       transactions: rawTransactions.map((row) =>
         mapTransactionToDashboard(row, accountMap, categoryMap),
       ),
@@ -399,19 +804,25 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
     };
   }
 
-  const [accounts, categories] = await Promise.all([
+  const [accounts, categories, budgetsResult, txResult] = await Promise.all([
     ensureRemoteDefaultAccount(user.id),
     ensureRemoteDefaultCategories(user.id),
+    supabase
+      .from("budgets")
+      .select(BUDGET_SELECT)
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("transactions")
+      .select(TRANSACTION_SELECT)
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .order("transaction_date", { ascending: false })
+      .order("created_at", { ascending: false }),
   ]);
 
-  const txResult = await supabase
-    .from("transactions")
-    .select(TRANSACTION_SELECT)
-    .eq("user_id", user.id)
-    .is("deleted_at", null)
-    .order("transaction_date", { ascending: false })
-    .order("created_at", { ascending: false });
-
+  if (budgetsResult.error) throw budgetsResult.error;
   if (txResult.error) throw txResult.error;
 
   const accountMap = new Map(accounts.map((item) => [item.id, item]));
@@ -420,6 +831,7 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
   return {
     accounts,
     categories,
+    budgets: (budgetsResult.data ?? []) as LocalBudget[],
     transactions: ((txResult.data ?? []) as LocalTransaction[]).map((row) =>
       mapTransactionToDashboard(row, accountMap, categoryMap),
     ),
@@ -540,15 +952,24 @@ export async function deleteFinanceAccount(
     throw new Error("Minimal satu dompet aktif harus tetap tersedia.");
   }
 
-  const txCountResult = await supabase
-    .from("transactions")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", user.id)
-    .eq("account_id", accountId)
-    .is("deleted_at", null);
+  const [txCountResult, incomingTransferResult] = await Promise.all([
+    supabase
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .eq("account_id", accountId)
+      .is("deleted_at", null),
+    supabase
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("user_id", user.id)
+      .is("deleted_at", null)
+      .like("notes", `[transfer:${accountId}]%`),
+  ]);
 
   if (txCountResult.error) throw txCountResult.error;
-  if ((txCountResult.count ?? 0) > 0) {
+  if (incomingTransferResult.error) throw incomingTransferResult.error;
+  if ((txCountResult.count ?? 0) + (incomingTransferResult.count ?? 0) > 0) {
     throw new Error(
       "Dompet masih memiliki transaksi aktif. Pindahkan atau hapus transaksi terkait terlebih dahulu.",
     );
@@ -689,18 +1110,185 @@ export async function deleteFinanceCategory(
   return { syncStateLabel: "Tersinkron" };
 }
 
+// --- Budgets CRUD ---
+
+export async function createFinanceBudget(
+  request: SaveBudgetRequest,
+): Promise<{ budget: LocalBudget; syncStateLabel: string }> {
+  const user = await requireVerifiedSessionUser();
+  const normalizedCategoryId =
+    request.categoryId && UUID_REGEX.test(request.categoryId)
+      ? request.categoryId
+      : null;
+  const normalizedEndsAt = request.endsAt?.trim() ? request.endsAt.trim() : null;
+
+  if (isNativeApp()) {
+    const budget = await createLocalBudget(user.id, {
+      name: request.name.trim(),
+      categoryId: normalizedCategoryId,
+      amount: request.amount,
+      periodType: request.periodType,
+      startsAt: request.startsAt,
+      endsAt: normalizedEndsAt,
+    });
+    const syncStateLabel = await tryNativeSync(user.id);
+    return { budget, syncStateLabel };
+  }
+
+  const result = await supabase
+    .from("budgets")
+    .insert({
+      user_id: user.id,
+      category_id: normalizedCategoryId,
+      name: request.name.trim(),
+      amount: request.amount,
+      period_type: request.periodType,
+      starts_at: request.startsAt,
+      ends_at: normalizedEndsAt,
+    })
+    .select(BUDGET_SELECT)
+    .single();
+
+  if (result.error) throw result.error;
+  return {
+    budget: result.data as LocalBudget,
+    syncStateLabel: "Tersinkron",
+  };
+}
+
+export async function updateFinanceBudget(
+  budgetId: string,
+  request: SaveBudgetRequest,
+): Promise<{ budget: LocalBudget; syncStateLabel: string }> {
+  const user = await requireVerifiedSessionUser();
+  const normalizedCategoryId =
+    request.categoryId && UUID_REGEX.test(request.categoryId)
+      ? request.categoryId
+      : null;
+  const normalizedEndsAt = request.endsAt?.trim() ? request.endsAt.trim() : null;
+
+  if (isNativeApp()) {
+    const budget = await updateLocalBudget(user.id, budgetId, {
+      name: request.name.trim(),
+      categoryId: normalizedCategoryId,
+      amount: request.amount,
+      periodType: request.periodType,
+      startsAt: request.startsAt,
+      endsAt: normalizedEndsAt,
+    });
+    const syncStateLabel = await tryNativeSync(user.id);
+    return { budget, syncStateLabel };
+  }
+
+  const currentResult = await supabase
+    .from("budgets")
+    .select("sync_version")
+    .eq("id", budgetId)
+    .eq("user_id", user.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (currentResult.error) throw currentResult.error;
+  if (!currentResult.data) {
+    throw new Error("Anggaran tidak ditemukan.");
+  }
+
+  const result = await supabase
+    .from("budgets")
+    .update({
+      category_id: normalizedCategoryId,
+      name: request.name.trim(),
+      amount: request.amount,
+      period_type: request.periodType,
+      starts_at: request.startsAt,
+      ends_at: normalizedEndsAt,
+      sync_version: Number(currentResult.data.sync_version ?? 1) + 1,
+    })
+    .eq("id", budgetId)
+    .eq("user_id", user.id)
+    .select(BUDGET_SELECT)
+    .single();
+
+  if (result.error) throw result.error;
+  return {
+    budget: result.data as LocalBudget,
+    syncStateLabel: "Tersinkron",
+  };
+}
+
+export async function deleteFinanceBudget(
+  budgetId: string,
+): Promise<{ syncStateLabel: string }> {
+  const user = await requireVerifiedSessionUser();
+
+  if (isNativeApp()) {
+    await deleteLocalBudget(user.id, budgetId);
+    const syncStateLabel = await tryNativeSync(user.id);
+    return { syncStateLabel };
+  }
+
+  const currentResult = await supabase
+    .from("budgets")
+    .select("sync_version")
+    .eq("id", budgetId)
+    .eq("user_id", user.id)
+    .is("deleted_at", null)
+    .maybeSingle();
+
+  if (currentResult.error) throw currentResult.error;
+  if (!currentResult.data) {
+    throw new Error("Anggaran tidak ditemukan.");
+  }
+
+  const deleteResult = await supabase
+    .from("budgets")
+    .update({
+      deleted_at: new Date().toISOString(),
+      sync_version: Number(currentResult.data.sync_version ?? 1) + 1,
+    })
+    .eq("id", budgetId)
+    .eq("user_id", user.id);
+
+  if (deleteResult.error) throw deleteResult.error;
+  return { syncStateLabel: "Tersinkron" };
+}
+
 // --- Transactions CRUD ---
+
+function prepareTransactionPayload(request: SaveTransactionRequest): {
+  categoryId: string | null;
+  notes: string | null;
+} {
+  if (request.kind === "transfer") {
+    const dest = request.toAccountId?.trim() ?? "";
+    if (!dest || !UUID_REGEX.test(dest)) {
+      throw new Error("Pilih dompet tujuan yang valid untuk transfer.");
+    }
+    if (dest === request.accountId) {
+      throw new Error("Dompet asal dan tujuan harus berbeda.");
+    }
+    return {
+      categoryId: null,
+      notes: encodeTransferNotes(dest, request.notes),
+    };
+  }
+
+  return {
+    categoryId:
+      request.categoryId && UUID_REGEX.test(request.categoryId)
+        ? request.categoryId
+        : null,
+    notes: request.notes?.trim() ? request.notes.trim() : null,
+  };
+}
 
 export async function createFinanceTransaction(
   request: SaveTransactionRequest,
   context?: { accounts?: LocalAccount[]; categories?: LocalCategory[] },
 ): Promise<{ transaction: DashboardTransaction; syncStateLabel: string }> {
   const user = await requireVerifiedSessionUser();
-  const normalizedCategoryId =
-    request.categoryId && UUID_REGEX.test(request.categoryId)
-      ? request.categoryId
-      : null;
-  const normalizedNotes = request.notes?.trim() ? request.notes.trim() : null;
+  const { categoryId: normalizedCategoryId, notes: normalizedNotes } =
+    prepareTransactionPayload(request);
 
   const accountMap = context?.accounts
     ? new Map(context.accounts.map((item) => [item.id, item]))
@@ -770,11 +1358,8 @@ export async function updateFinanceTransaction(
   context?: { accounts?: LocalAccount[]; categories?: LocalCategory[] },
 ): Promise<{ transaction: DashboardTransaction; syncStateLabel: string }> {
   const user = await requireVerifiedSessionUser();
-  const normalizedCategoryId =
-    request.categoryId && UUID_REGEX.test(request.categoryId)
-      ? request.categoryId
-      : null;
-  const normalizedNotes = request.notes?.trim() ? request.notes.trim() : null;
+  const { categoryId: normalizedCategoryId, notes: normalizedNotes } =
+    prepareTransactionPayload(request);
 
   const accountMap = context?.accounts
     ? new Map(context.accounts.map((item) => [item.id, item]))

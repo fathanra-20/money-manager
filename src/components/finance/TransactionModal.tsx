@@ -48,6 +48,7 @@ export function TransactionModal({
       name: "",
       amount: 0,
       accountId: defaultAccountId ?? accounts[0]?.id ?? "",
+      toAccountId: accounts[1]?.id ?? "",
       categoryId: "",
       transactionDate: todayDateString(),
       notes: "",
@@ -55,11 +56,21 @@ export function TransactionModal({
   });
 
   const selectedKind = watch("kind");
+  const selectedAccountId = watch("accountId");
+  const selectedToAccountId = watch("toAccountId");
   const selectedCategoryId = watch("categoryId");
 
   const availableCategories = useMemo(
-    () => categories.filter((item) => item.kind === selectedKind),
+    () =>
+      selectedKind === "transfer"
+        ? []
+        : categories.filter((item) => item.kind === selectedKind),
     [categories, selectedKind],
+  );
+
+  const destinationAccounts = useMemo(
+    () => accounts.filter((account) => account.id !== selectedAccountId),
+    [accounts, selectedAccountId],
   );
 
   useEffect(() => {
@@ -71,16 +82,21 @@ export function TransactionModal({
         name: editingTransaction.name,
         amount: editingTransaction.amount,
         accountId: editingTransaction.accountId,
+        toAccountId: editingTransaction.toAccountId ?? "",
         categoryId: editingTransaction.categoryId ?? "",
         transactionDate: editingTransaction.date,
         notes: editingTransaction.notes ?? "",
       });
     } else {
+      const startAccount = defaultAccountId ?? accounts[0]?.id ?? "";
+      const altAccount =
+        accounts.find((account) => account.id !== startAccount)?.id ?? "";
       reset({
         kind: "expense",
         name: "",
         amount: undefined as unknown as number,
-        accountId: defaultAccountId ?? accounts[0]?.id ?? "",
+        accountId: startAccount,
+        toAccountId: altAccount,
         categoryId: "",
         transactionDate: todayDateString(),
         notes: "",
@@ -99,7 +115,26 @@ export function TransactionModal({
     }
   }, [availableCategories, selectedCategoryId, setValue]);
 
+  // Ensure destination account is different from source when switching to transfer.
+  useEffect(() => {
+    if (selectedKind !== "transfer") return;
+    if (
+      destinationAccounts.length > 0 &&
+      (!selectedToAccountId || selectedToAccountId === selectedAccountId)
+    ) {
+      setValue("toAccountId", destinationAccounts[0].id);
+    }
+  }, [
+    selectedKind,
+    selectedAccountId,
+    selectedToAccountId,
+    destinationAccounts,
+    setValue,
+  ]);
+
   if (!isOpen) return null;
+
+  const isTransferBlocked = selectedKind === "transfer" && accounts.length < 2;
 
   const handleFormSubmit = handleSubmit(async (values) => {
     setSubmitError(null);
@@ -152,7 +187,7 @@ export function TransactionModal({
             </div>
           )}
 
-          <fieldset className="type-picker">
+          <fieldset className="type-picker type-picker--three">
             <label>
               <input type="radio" value="expense" {...register("kind")} />
               <span>Pengeluaran</span>
@@ -161,13 +196,28 @@ export function TransactionModal({
               <input type="radio" value="income" {...register("kind")} />
               <span>Pemasukan</span>
             </label>
+            <label>
+              <input type="radio" value="transfer" {...register("kind")} />
+              <span>Transfer</span>
+            </label>
           </fieldset>
+
+          {isTransferBlocked && (
+            <div className="auth-alert auth-alert--warning" role="alert">
+              Tambahkan minimal dua dompet terlebih dahulu untuk mencatat
+              transfer antar-dompet.
+            </div>
+          )}
 
           <div className="form-field">
             <label htmlFor="tx-name">Nama transaksi</label>
             <input
               id="tx-name"
-              placeholder="Contoh: Belanja mingguan"
+              placeholder={
+                selectedKind === "transfer"
+                  ? "Contoh: Pindah saldo ke tabungan"
+                  : "Contoh: Belanja mingguan"
+              }
               aria-invalid={Boolean(errors.name)}
               {...register("name")}
             />
@@ -215,7 +265,9 @@ export function TransactionModal({
 
           <div className="form-row-two">
             <div className="form-field">
-              <label htmlFor="tx-account">Dompet</label>
+              <label htmlFor="tx-account">
+                {selectedKind === "transfer" ? "Dari dompet" : "Dompet"}
+              </label>
               <select
                 id="tx-account"
                 aria-invalid={Boolean(errors.accountId)}
@@ -234,17 +286,40 @@ export function TransactionModal({
               )}
             </div>
 
-            <div className="form-field">
-              <label htmlFor="tx-category">Kategori</label>
-              <select id="tx-category" {...register("categoryId")}>
-                <option value="">Tanpa kategori</option>
-                {availableCategories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {selectedKind === "transfer" ? (
+              <div className="form-field">
+                <label htmlFor="tx-to-account">Ke dompet</label>
+                <select
+                  id="tx-to-account"
+                  aria-invalid={Boolean(errors.toAccountId)}
+                  disabled={destinationAccounts.length === 0}
+                  {...register("toAccountId")}
+                >
+                  {destinationAccounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+                {errors.toAccountId && (
+                  <p className="auth-field-error" role="alert">
+                    {errors.toAccountId.message}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="form-field">
+                <label htmlFor="tx-category">Kategori</label>
+                <select id="tx-category" {...register("categoryId")}>
+                  <option value="">Tanpa kategori</option>
+                  {availableCategories.map((category) => (
+                    <option key={category.id} value={category.id}>
+                      {category.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           <div className="form-field">
@@ -265,7 +340,7 @@ export function TransactionModal({
           <button
             className="submit-button"
             type="submit"
-            disabled={isSubmitting || accounts.length === 0}
+            disabled={isSubmitting || accounts.length === 0 || isTransferBlocked}
           >
             {isSubmitting ? (
               <>

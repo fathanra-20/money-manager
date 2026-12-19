@@ -418,8 +418,13 @@ impl LocalDatabase {
         let linked_transactions: i64 = connection
             .query_row(
                 "select count(*) from transactions
-                 where user_id = ?1 and account_id = ?2 and deleted_at is null",
-                params![canonical_user_id, canonical_account_id],
+                 where user_id = ?1 and deleted_at is null
+                   and (account_id = ?2 or notes like ?3)",
+                params![
+                    canonical_user_id,
+                    canonical_account_id,
+                    format!("[transfer:{canonical_account_id}]%")
+                ],
                 |row| row.get(0),
             )
             .map_err(|error| error.to_string())?;
@@ -1337,6 +1342,370 @@ impl LocalDatabase {
             .map_err(|error| error.to_string())
     }
 
+    pub fn list_budgets_for_user(&self, user_id: &str) -> Result<Vec<Budget>, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let mut statement = connection
+            .prepare(
+                "select id, user_id, category_id, name, amount, period_type,
+                        starts_at, ends_at, sync_version, deleted_at, created_at, updated_at
+                 from budgets
+                 where user_id = ?1 and deleted_at is null
+                 order by created_at desc",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![canonical_user_id], row_to_budget)
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn create_budget_for_user(
+        &self,
+        user_id: &str,
+        input: UpsertBudgetInput,
+    ) -> Result<Budget, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let name = validate_non_empty(&input.name, "Nama anggaran")?;
+        if input.amount <= 0 {
+            return Err("Batas anggaran harus lebih dari 0.".to_string());
+        }
+        let period_type = validate_budget_period(&input.period_type)?;
+        let starts_at = validate_non_empty(&input.starts_at, "Tanggal mulai")?;
+        let ends_at = normalize_optional_text(input.ends_at);
+        if period_type == "custom" && ends_at.is_none() {
+            return Err("Tanggal selesai wajib diisi untuk periode khusus.".to_string());
+        }
+        if let Some(ref end) = ends_at {
+            if end.as_str() < starts_at.as_str() {
+                return Err("Tanggal selesai tidak boleh sebelum tanggal mulai.".to_string());
+            }
+        }
+        let category_id = match input.category_id.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(validate_entity_uuid(raw, "category_id")?),
+            _ => None,
+        };
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        if let Some(ref cat_id) = category_id {
+            let category_exists: i64 = connection
+                .query_row(
+                    "select count(*) from categories
+                     where id = ?1 and user_id = ?2 and deleted_at is null",
+                    params![cat_id, canonical_user_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if category_exists == 0 {
+                return Err("Kategori tidak ditemukan untuk pengguna aktif".to_string());
+            }
+        }
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let budget = Budget {
+            id: Uuid::new_v4().to_string(),
+            user_id: canonical_user_id.clone(),
+            category_id,
+            name,
+            amount: input.amount,
+            period_type,
+            starts_at,
+            ends_at,
+            sync_version: 1,
+            deleted_at: None,
+            created_at: now_dt,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "insert into budgets (
+                    id, user_id, category_id, name, amount, period_type,
+                    starts_at, ends_at, sync_version, deleted_at, created_at, updated_at
+                 ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, null, ?9, ?9)",
+                params![
+                    budget.id,
+                    budget.user_id,
+                    budget.category_id,
+                    budget.name,
+                    budget.amount,
+                    budget.period_type,
+                    budget.starts_at,
+                    budget.ends_at,
+                    now,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&budget).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "budget",
+            &budget.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(budget)
+    }
+
+    pub fn update_budget_for_user(
+        &self,
+        user_id: &str,
+        budget_id: &str,
+        input: UpsertBudgetInput,
+    ) -> Result<Budget, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_budget_id = validate_entity_uuid(budget_id, "budget_id")?;
+        let name = validate_non_empty(&input.name, "Nama anggaran")?;
+        if input.amount <= 0 {
+            return Err("Batas anggaran harus lebih dari 0.".to_string());
+        }
+        let period_type = validate_budget_period(&input.period_type)?;
+        let starts_at = validate_non_empty(&input.starts_at, "Tanggal mulai")?;
+        let ends_at = normalize_optional_text(input.ends_at);
+        if period_type == "custom" && ends_at.is_none() {
+            return Err("Tanggal selesai wajib diisi untuk periode khusus.".to_string());
+        }
+        if let Some(ref end) = ends_at {
+            if end.as_str() < starts_at.as_str() {
+                return Err("Tanggal selesai tidak boleh sebelum tanggal mulai.".to_string());
+            }
+        }
+        let category_id = match input.category_id.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(validate_entity_uuid(raw, "category_id")?),
+            _ => None,
+        };
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let existing = connection
+            .query_row(
+                "select id, user_id, category_id, name, amount, period_type,
+                        starts_at, ends_at, sync_version, deleted_at, created_at, updated_at
+                 from budgets
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_budget_id, canonical_user_id],
+                row_to_budget,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Anggaran tidak ditemukan.".to_string())?;
+
+        if let Some(ref cat_id) = category_id {
+            let category_exists: i64 = connection
+                .query_row(
+                    "select count(*) from categories
+                     where id = ?1 and user_id = ?2 and deleted_at is null",
+                    params![cat_id, canonical_user_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if category_exists == 0 {
+                return Err("Kategori tidak ditemukan untuk pengguna aktif".to_string());
+            }
+        }
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let updated = Budget {
+            id: existing.id,
+            user_id: existing.user_id,
+            category_id,
+            name,
+            amount: input.amount,
+            period_type,
+            starts_at,
+            ends_at,
+            sync_version: existing.sync_version + 1,
+            deleted_at: None,
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update budgets
+                 set category_id = ?1, name = ?2, amount = ?3, period_type = ?4,
+                     starts_at = ?5, ends_at = ?6, sync_version = ?7, updated_at = ?8
+                 where id = ?9 and user_id = ?10",
+                params![
+                    updated.category_id,
+                    updated.name,
+                    updated.amount,
+                    updated.period_type,
+                    updated.starts_at,
+                    updated.ends_at,
+                    updated.sync_version,
+                    now,
+                    updated.id,
+                    canonical_user_id,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&updated).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "budget",
+            &updated.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(updated)
+    }
+
+    pub fn delete_budget_for_user(&self, user_id: &str, budget_id: &str) -> Result<(), String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_budget_id = validate_entity_uuid(budget_id, "budget_id")?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+
+        let existing = connection
+            .query_row(
+                "select id, user_id, category_id, name, amount, period_type,
+                        starts_at, ends_at, sync_version, deleted_at, created_at, updated_at
+                 from budgets
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_budget_id, canonical_user_id],
+                row_to_budget,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Anggaran tidak ditemukan.".to_string())?;
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let deleted = Budget {
+            id: existing.id,
+            user_id: existing.user_id,
+            category_id: existing.category_id,
+            name: existing.name,
+            amount: existing.amount,
+            period_type: existing.period_type,
+            starts_at: existing.starts_at,
+            ends_at: existing.ends_at,
+            sync_version: existing.sync_version + 1,
+            deleted_at: Some(now.clone()),
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update budgets
+                 set deleted_at = ?1, sync_version = ?2, updated_at = ?1
+                 where id = ?3 and user_id = ?4",
+                params![now, deleted.sync_version, deleted.id, canonical_user_id],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&deleted).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "budget",
+            &deleted.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(())
+    }
+
+    pub fn upsert_remote_budgets_for_user(
+        &self,
+        user_id: &str,
+        budgets: Vec<RemoteBudgetPayload>,
+    ) -> Result<usize, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let mut applied = 0usize;
+
+        for remote in budgets {
+            let Ok(remote_user_id) = validate_user_id(&remote.user_id) else {
+                continue;
+            };
+            if remote_user_id != canonical_user_id {
+                continue;
+            }
+            let Ok(budget_id) = validate_entity_uuid(&remote.id, "budget_id") else {
+                continue;
+            };
+            let category_id = match remote.category_id.as_deref() {
+                Some(raw) if !raw.trim().is_empty() => {
+                    Some(validate_entity_uuid(raw, "category_id")?)
+                }
+                _ => None,
+            };
+
+            let local_meta = connection
+                .query_row(
+                    "select sync_version, updated_at from budgets where id = ?1",
+                    params![budget_id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?;
+
+            let should_apply = match local_meta {
+                None => true,
+                Some((local_version, local_updated_at)) => {
+                    choose_sync_winner(
+                        local_version,
+                        &local_updated_at,
+                        remote.sync_version,
+                        &remote.updated_at,
+                    ) == "remote"
+                }
+            };
+
+            if !should_apply {
+                continue;
+            }
+
+            connection
+                .execute(
+                    "insert into budgets (
+                        id, user_id, category_id, name, amount, period_type,
+                        starts_at, ends_at, sync_version, deleted_at, created_at, updated_at
+                     ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                     on conflict(id) do update set
+                        user_id = excluded.user_id,
+                        category_id = excluded.category_id,
+                        name = excluded.name,
+                        amount = excluded.amount,
+                        period_type = excluded.period_type,
+                        starts_at = excluded.starts_at,
+                        ends_at = excluded.ends_at,
+                        sync_version = excluded.sync_version,
+                        deleted_at = excluded.deleted_at,
+                        updated_at = excluded.updated_at",
+                    params![
+                        budget_id,
+                        canonical_user_id,
+                        category_id,
+                        remote.name,
+                        remote.amount,
+                        remote.period_type,
+                        remote.starts_at,
+                        remote.ends_at,
+                        remote.sync_version,
+                        remote.deleted_at,
+                        remote.created_at,
+                        remote.updated_at,
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            applied += 1;
+        }
+
+        Ok(applied)
+    }
+
     pub fn list_pending_sync_for_user(&self, user_id: &str) -> Result<Vec<SyncOutboxItem>, String> {
         let canonical_user_id = validate_user_id(user_id)?;
         let connection = self.connection.lock().map_err(|error| error.to_string())?;
@@ -1345,7 +1714,7 @@ impl LocalDatabase {
                 "select id, user_id, entity_type, entity_id, operation, payload, attempts, last_error, created_at
                  from sync_outbox
                  where user_id = ?1
-                 order by case entity_type when 'account' then 0 when 'category' then 1 else 2 end, created_at asc",
+                 order by case entity_type when 'account' then 0 when 'category' then 1 when 'budget' then 2 else 3 end, created_at asc",
             )
             .map_err(|error| error.to_string())?;
         let rows = statement
@@ -1516,6 +1885,37 @@ fn validate_transaction_kind(kind: &str) -> Result<String, String> {
         "income" | "expense" | "transfer" => Ok(normalized),
         _ => Err("Jenis transaksi tidak valid.".to_string()),
     }
+}
+
+fn validate_budget_period(period_type: &str) -> Result<String, String> {
+    let normalized = period_type.trim().to_lowercase();
+    match normalized.as_str() {
+        "weekly" | "monthly" | "yearly" | "custom" => Ok(normalized),
+        _ => Err("Periode anggaran tidak valid.".to_string()),
+    }
+}
+
+fn row_to_budget(row: &rusqlite::Row<'_>) -> rusqlite::Result<Budget> {
+    let created_at: String = row.get(10)?;
+    let updated_at: String = row.get(11)?;
+    Ok(Budget {
+        id: row.get(0)?,
+        user_id: row.get(1)?,
+        category_id: row.get(2)?,
+        name: row.get(3)?,
+        amount: row.get(4)?,
+        period_type: row.get(5)?,
+        starts_at: row.get(6)?,
+        ends_at: row.get(7)?,
+        sync_version: row.get(8)?,
+        deleted_at: row.get(9)?,
+        created_at: DateTime::parse_from_rfc3339(&created_at)
+            .map(|value| value.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now()),
+        updated_at: DateTime::parse_from_rfc3339(&updated_at)
+            .map(|value| value.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now()),
+    })
 }
 
 fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
@@ -1713,6 +2113,37 @@ pub struct Budget {
     pub deleted_at: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertBudgetInput {
+    #[serde(alias = "category_id")]
+    pub category_id: Option<String>,
+    pub name: String,
+    pub amount: i64,
+    #[serde(alias = "period_type")]
+    pub period_type: String,
+    #[serde(alias = "starts_at")]
+    pub starts_at: String,
+    #[serde(alias = "ends_at")]
+    pub ends_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemoteBudgetPayload {
+    pub id: String,
+    pub user_id: String,
+    pub category_id: Option<String>,
+    pub name: String,
+    pub amount: i64,
+    pub period_type: String,
+    pub starts_at: String,
+    pub ends_at: Option<String>,
+    pub sync_version: i64,
+    pub deleted_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1929,6 +2360,51 @@ fn list_transactions(
 }
 
 #[tauri::command]
+fn list_budgets(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+) -> Result<Vec<Budget>, String> {
+    state.list_budgets_for_user(&user_id)
+}
+
+#[tauri::command]
+fn create_budget(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    input: UpsertBudgetInput,
+) -> Result<Budget, String> {
+    state.create_budget_for_user(&user_id, input)
+}
+
+#[tauri::command]
+fn update_budget(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    budget_id: String,
+    input: UpsertBudgetInput,
+) -> Result<Budget, String> {
+    state.update_budget_for_user(&user_id, &budget_id, input)
+}
+
+#[tauri::command]
+fn delete_budget(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    budget_id: String,
+) -> Result<(), String> {
+    state.delete_budget_for_user(&user_id, &budget_id)
+}
+
+#[tauri::command]
+fn upsert_remote_budgets(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    budgets: Vec<RemoteBudgetPayload>,
+) -> Result<usize, String> {
+    state.upsert_remote_budgets_for_user(&user_id, budgets)
+}
+
+#[tauri::command]
 fn list_pending_sync(
     state: tauri::State<LocalDatabase>,
     user_id: String,
@@ -1999,6 +2475,11 @@ pub fn run() {
             update_transaction,
             delete_transaction,
             list_transactions,
+            list_budgets,
+            create_budget,
+            update_budget,
+            delete_budget,
+            upsert_remote_budgets,
             list_pending_sync,
             complete_sync_item,
             record_sync_error,
@@ -2269,5 +2750,182 @@ mod tests {
             .expect("delete tx");
         assert_eq!(db.list_transactions_for_user(user_a()).unwrap().len(), 0);
         assert_eq!(db.list_transactions_for_user(user_b()).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn budgets_crud_validates_inputs_and_orders_outbox() {
+        let db = LocalDatabase::open_in_memory().expect("open db");
+        let account_a = db.ensure_default_account_for_user(user_a()).expect("acct a");
+        let cat_a = db
+            .create_category_for_user(
+                user_a(),
+                UpsertCategoryInput {
+                    name: "Makan".to_string(),
+                    kind: "expense".to_string(),
+                    color: Some("#d8684c".to_string()),
+                    icon: None,
+                },
+            )
+            .expect("cat a");
+
+        // Reject amount <= 0
+        assert!(
+            db.create_budget_for_user(
+                user_a(),
+                UpsertBudgetInput {
+                    category_id: Some(cat_a.id.clone()),
+                    name: "Invalid".to_string(),
+                    amount: 0,
+                    period_type: "monthly".to_string(),
+                    starts_at: "2026-12-01".to_string(),
+                    ends_at: None,
+                },
+            )
+            .is_err()
+        );
+
+        // Reject custom period without ends_at and ends_at < starts_at
+        assert!(
+            db.create_budget_for_user(
+                user_a(),
+                UpsertBudgetInput {
+                    category_id: None,
+                    name: "Custom invalid".to_string(),
+                    amount: 500_000,
+                    period_type: "custom".to_string(),
+                    starts_at: "2026-12-10".to_string(),
+                    ends_at: None,
+                },
+            )
+            .is_err()
+        );
+        assert!(
+            db.create_budget_for_user(
+                user_a(),
+                UpsertBudgetInput {
+                    category_id: None,
+                    name: "Date invalid".to_string(),
+                    amount: 500_000,
+                    period_type: "custom".to_string(),
+                    starts_at: "2026-12-10".to_string(),
+                    ends_at: Some("2026-12-05".to_string()),
+                },
+            )
+            .is_err()
+        );
+
+        // Reject cross-user category
+        assert!(
+            db.create_budget_for_user(
+                user_b(),
+                UpsertBudgetInput {
+                    category_id: Some(cat_a.id.clone()),
+                    name: "Cross user".to_string(),
+                    amount: 500_000,
+                    period_type: "monthly".to_string(),
+                    starts_at: "2026-12-01".to_string(),
+                    ends_at: None,
+                },
+            )
+            .is_err()
+        );
+
+        let budget = db
+            .create_budget_for_user(
+                user_a(),
+                UpsertBudgetInput {
+                    category_id: Some(cat_a.id.clone()),
+                    name: "Makan Bulanan".to_string(),
+                    amount: 1_500_000,
+                    period_type: "monthly".to_string(),
+                    starts_at: "2026-12-01".to_string(),
+                    ends_at: None,
+                },
+            )
+            .expect("create budget");
+
+        let updated = db
+            .update_budget_for_user(
+                user_a(),
+                &budget.id,
+                UpsertBudgetInput {
+                    category_id: Some(cat_a.id.clone()),
+                    name: "Makan Desember".to_string(),
+                    amount: 2_000_000,
+                    period_type: "monthly".to_string(),
+                    starts_at: "2026-12-01".to_string(),
+                    ends_at: None,
+                },
+            )
+            .expect("update budget");
+        assert_eq!(updated.sync_version, 2);
+        assert_eq!(updated.amount, 2_000_000);
+
+        let _tx = db
+            .create_transaction_for_user(
+                user_a(),
+                CreateTransactionInput {
+                    account_id: account_a.id,
+                    category_id: Some(cat_a.id),
+                    name: "Sate".to_string(),
+                    amount: 50_000,
+                    kind: "expense".to_string(),
+                    transaction_date: "2026-12-19".to_string(),
+                    notes: None,
+                },
+            )
+            .expect("create tx");
+
+        let outbox = db.list_pending_sync_for_user(user_a()).unwrap();
+        assert_eq!(outbox.len(), 4);
+        assert_eq!(outbox[0].entity_type, "account");
+        assert_eq!(outbox[1].entity_type, "category");
+        assert_eq!(outbox[2].entity_type, "budget");
+        assert_eq!(outbox[3].entity_type, "transaction");
+
+        db.delete_budget_for_user(user_a(), &budget.id)
+            .expect("delete budget");
+        assert!(db.list_budgets_for_user(user_a()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn account_delete_guard_blocks_transfer_destination_wallet() {
+        let db = LocalDatabase::open_in_memory().expect("open db");
+        let source = db.ensure_default_account_for_user(user_a()).expect("source");
+        let dest = db
+            .create_account_for_user(
+                user_a(),
+                UpsertAccountInput {
+                    name: "BCA Tabungan".to_string(),
+                    account_type: "bank".to_string(),
+                    opening_balance: 0,
+                    currency: Some("IDR".to_string()),
+                },
+            )
+            .expect("dest");
+
+        let transfer = db
+            .create_transaction_for_user(
+                user_a(),
+                CreateTransactionInput {
+                    account_id: source.id,
+                    category_id: None,
+                    name: "Pindah saldo".to_string(),
+                    amount: 250_000,
+                    kind: "transfer".to_string(),
+                    transaction_date: "2026-12-19".to_string(),
+                    notes: Some(format!("[transfer:{}] Setoran awal", dest.id)),
+                },
+            )
+            .expect("create transfer");
+
+        // Deleting destination must fail while transfer is active.
+        assert!(db.delete_account_for_user(user_a(), &dest.id).is_err());
+
+        // Deleting transfer unblocks destination soft-delete.
+        db.delete_transaction_for_user(user_a(), &transfer.id)
+            .expect("delete transfer");
+        db.delete_account_for_user(user_a(), &dest.id)
+            .expect("delete dest");
     }
 }

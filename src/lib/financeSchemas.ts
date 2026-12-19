@@ -18,6 +18,22 @@ export const ACCOUNT_TYPE_LABELS: Record<AccountType, string> = {
   other: "Lainnya",
 };
 
+export const BUDGET_PERIOD_TYPES = [
+  "monthly",
+  "weekly",
+  "yearly",
+  "custom",
+] as const;
+
+export type BudgetPeriodType = (typeof BUDGET_PERIOD_TYPES)[number];
+
+export const BUDGET_PERIOD_LABELS: Record<BudgetPeriodType, string> = {
+  monthly: "Bulanan",
+  weekly: "Mingguan",
+  yearly: "Tahunan",
+  custom: "Rentang khusus",
+};
+
 export const CATEGORY_COLOR_PALETTE = [
   "#3158d4",
   "#2f8e69",
@@ -58,23 +74,92 @@ export const categoryFormSchema = z.object({
 
 export type CategoryFormValues = z.infer<typeof categoryFormSchema>;
 
-export const transactionFormSchema = z.object({
-  kind: z.enum(["expense", "income"]),
-  name: z
-    .string()
-    .trim()
-    .min(1, "Nama transaksi wajib diisi")
-    .max(100, "Nama transaksi maksimal 100 karakter"),
-  amount: z
-    .number({ message: "Jumlah harus berupa angka" })
-    .int("Jumlah harus berupa bilangan bulat")
-    .min(1, "Jumlah minimal Rp 1"),
-  accountId: z.string().min(1, "Pilih dompet"),
-  categoryId: z.string().optional(),
-  transactionDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal transaksi tidak valid"),
-  notes: z.string().max(240, "Catatan maksimal 240 karakter").optional(),
-});
+export const budgetFormSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Nama anggaran wajib diisi")
+      .max(80, "Nama anggaran maksimal 80 karakter"),
+    categoryId: z.string().optional(),
+    amount: z
+      .number({ message: "Batas anggaran harus berupa angka" })
+      .int("Batas anggaran harus berupa bilangan bulat")
+      .min(1, "Batas anggaran minimal Rp 1"),
+    periodType: z.enum(BUDGET_PERIOD_TYPES),
+    startsAt: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal mulai tidak valid"),
+    endsAt: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    const trimmedEnd = data.endsAt?.trim() ?? "";
+    if (data.periodType === "custom" && !trimmedEnd) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["endsAt"],
+        message: "Tanggal selesai wajib diisi untuk rentang khusus",
+      });
+      return;
+    }
+    if (trimmedEnd) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedEnd)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["endsAt"],
+          message: "Tanggal selesai tidak valid",
+        });
+        return;
+      }
+      if (trimmedEnd < data.startsAt) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["endsAt"],
+          message: "Tanggal selesai tidak boleh sebelum tanggal mulai",
+        });
+      }
+    }
+  });
+
+export type BudgetFormValues = z.infer<typeof budgetFormSchema>;
+
+export const transactionFormSchema = z
+  .object({
+    kind: z.enum(["expense", "income", "transfer"]),
+    name: z
+      .string()
+      .trim()
+      .min(1, "Nama transaksi wajib diisi")
+      .max(100, "Nama transaksi maksimal 100 karakter"),
+    amount: z
+      .number({ message: "Jumlah harus berupa angka" })
+      .int("Jumlah harus berupa bilangan bulat")
+      .min(1, "Jumlah minimal Rp 1"),
+    accountId: z.string().min(1, "Pilih dompet"),
+    toAccountId: z.string().optional(),
+    categoryId: z.string().optional(),
+    transactionDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal transaksi tidak valid"),
+    notes: z.string().max(240, "Catatan maksimal 240 karakter").optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.kind === "transfer") {
+      const target = data.toAccountId?.trim() ?? "";
+      if (!target) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["toAccountId"],
+          message: "Pilih dompet tujuan",
+        });
+      } else if (target === data.accountId) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["toAccountId"],
+          message: "Dompet asal dan tujuan harus berbeda",
+        });
+      }
+    }
+  });
 
 export type TransactionFormValues = z.infer<typeof transactionFormSchema>;

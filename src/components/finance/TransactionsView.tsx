@@ -126,6 +126,7 @@ export function TransactionsView({
               <option value="all">Semua jenis</option>
               <option value="expense">Pengeluaran</option>
               <option value="income">Pemasukan</option>
+              <option value="transfer">Transfer</option>
             </select>
           </label>
 
@@ -305,7 +306,9 @@ export function TransactionsView({
                   <span className="transaction-meta">
                     <span className="meta-pill">{item.category}</span>
                     <span className="meta-pill meta-pill--neutral">
-                      {item.accountName}
+                      {item.type === "transfer"
+                        ? `${item.accountName} → ${item.toAccountName ?? "Dompet tujuan"}`
+                        : item.accountName}
                     </span>
                     {item.notes && (
                       <span className="meta-note">{item.notes}</span>
@@ -315,10 +318,18 @@ export function TransactionsView({
                 <span className="transaction-date">{item.date}</span>
                 <strong
                   className={
-                    item.type === "income" ? "amount amount--income" : "amount"
+                    item.type === "income"
+                      ? "amount amount--income"
+                      : item.type === "transfer"
+                        ? "amount amount--transfer"
+                        : "amount"
                   }
                 >
-                  {item.type === "income" ? "+" : "-"}
+                  {item.type === "income"
+                    ? "+"
+                    : item.type === "transfer"
+                      ? "⇄ "
+                      : "-"}
                   {formatRupiah(item.amount)}
                 </strong>
                 <div className="row-actions">

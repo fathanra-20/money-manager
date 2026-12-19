@@ -62,12 +62,36 @@ export type LocalTransaction = {
   updated_at: string;
 };
 
+export type LocalBudget = {
+  id: string;
+  user_id: string;
+  category_id: string | null;
+  name: string;
+  amount: number;
+  period_type: "weekly" | "monthly" | "yearly" | "custom";
+  starts_at: string;
+  ends_at: string | null;
+  sync_version: number;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type UpsertBudgetInput = {
+  categoryId: string | null;
+  name: string;
+  amount: number;
+  periodType: LocalBudget["period_type"];
+  startsAt: string;
+  endsAt: string | null;
+};
+
 export type CreateTransactionInput = {
   accountId: string;
   categoryId: string | null;
   name: string;
   amount: number;
-  kind: "income" | "expense";
+  kind: "income" | "expense" | "transfer";
   transactionDate: string;
   notes: string | null;
 };
@@ -219,6 +243,32 @@ export async function listLocalTransactions(
   return invoke<LocalTransaction[]>("list_transactions", { userId });
 }
 
+export async function listLocalBudgets(userId: string): Promise<LocalBudget[]> {
+  return invoke<LocalBudget[]>("list_budgets", { userId });
+}
+
+export async function createLocalBudget(
+  userId: string,
+  input: UpsertBudgetInput,
+): Promise<LocalBudget> {
+  return invoke<LocalBudget>("create_budget", { userId, input });
+}
+
+export async function updateLocalBudget(
+  userId: string,
+  budgetId: string,
+  input: UpsertBudgetInput,
+): Promise<LocalBudget> {
+  return invoke<LocalBudget>("update_budget", { userId, budgetId, input });
+}
+
+export async function deleteLocalBudget(
+  userId: string,
+  budgetId: string,
+): Promise<void> {
+  return invoke<void>("delete_budget", { userId, budgetId });
+}
+
 export async function getLocalSyncStatus(
   userId: string,
 ): Promise<SyncStatus | null> {
@@ -248,6 +298,29 @@ function categoryPayloadToRemote(payload: LocalCategory, userId: string) {
     kind: payload.kind,
     color: payload.color,
     icon: payload.icon,
+    sync_version: payload.sync_version,
+    deleted_at: payload.deleted_at,
+    updated_at: payload.updated_at,
+  };
+}
+
+function budgetPayloadToRemote(
+  payload: LocalBudget,
+  userId: string,
+  categoryIdOverride?: string | null,
+) {
+  return {
+    id: payload.id,
+    user_id: userId,
+    category_id:
+      categoryIdOverride !== undefined
+        ? categoryIdOverride
+        : payload.category_id,
+    name: payload.name,
+    amount: payload.amount,
+    period_type: payload.period_type,
+    starts_at: payload.starts_at,
+    ends_at: payload.ends_at,
     sync_version: payload.sync_version,
     deleted_at: payload.deleted_at,
     updated_at: payload.updated_at,
@@ -323,6 +396,21 @@ async function pullRemoteState(userId: string): Promise<void> {
     await invoke("upsert_remote_transactions", {
       userId,
       transactions: transactionsResult.data,
+    });
+  }
+
+  const budgetsResult = await supabase
+    .from("budgets")
+    .select(
+      "id, user_id, category_id, name, amount, period_type, starts_at, ends_at, sync_version, deleted_at, created_at, updated_at",
+    )
+    .eq("user_id", userId);
+
+  if (budgetsResult.error) throw budgetsResult.error;
+  if (budgetsResult.data && budgetsResult.data.length > 0) {
+    await invoke("upsert_remote_budgets", {
+      userId,
+      budgets: budgetsResult.data,
     });
   }
 }
@@ -435,6 +523,59 @@ export async function syncPendingMutations(
         const writeResult = await supabase
           .from("categories")
           .upsert(categoryPayloadToRemote(payload, userId), {
+            onConflict: "id",
+          });
+        if (writeResult.error) throw writeResult.error;
+      } else if (
+        item.entity_type === "budget" &&
+        item.operation === "upsert"
+      ) {
+        const payload = JSON.parse(item.payload) as LocalBudget;
+        if (!UUID_REGEX.test(payload.id)) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "ID anggaran bukan UUID yang valid",
+          });
+          continue;
+        }
+
+        const remoteCategoryId = await resolveRemoteCategoryId(
+          userId,
+          payload.category_id,
+        );
+
+        const remoteResult = await supabase
+          .from("budgets")
+          .select("id, sync_version, updated_at")
+          .eq("id", payload.id)
+          .eq("user_id", userId)
+          .maybeSingle();
+
+        if (remoteResult.error) throw remoteResult.error;
+
+        if (
+          remoteResult.data &&
+          remoteResult.data.sync_version > payload.sync_version
+        ) {
+          await supabase.from("sync_conflicts").insert({
+            user_id: userId,
+            entity_type: "budget",
+            entity_id: payload.id,
+            local_payload: payload,
+            remote_payload: remoteResult.data,
+          });
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "Konflik sinkronisasi: data anggaran remote lebih baru",
+          });
+          continue;
+        }
+
+        const writeResult = await supabase
+          .from("budgets")
+          .upsert(budgetPayloadToRemote(payload, userId, remoteCategoryId), {
             onConflict: "id",
           });
         if (writeResult.error) throw writeResult.error;

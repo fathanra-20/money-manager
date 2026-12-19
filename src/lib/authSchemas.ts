@@ -38,3 +38,21 @@ export const resetPasswordSchema = z
   });
 
 export type ResetPasswordFormValues = z.infer<typeof resetPasswordSchema>;
+
+export const updateProfileSchema = z.object({
+  fullName: z.string().max(80, "Nama tampilan maksimal 80 karakter"),
+});
+
+export type UpdateProfileFormValues = z.infer<typeof updateProfileSchema>;
+
+export const changePasswordSchema = z
+  .object({
+    newPassword: z.string().min(8, "Password baru minimal 8 karakter"),
+    confirmPassword: z.string().min(1, "Konfirmasi password wajib diisi"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Konfirmasi password baru tidak cocok",
+    path: ["confirmPassword"],
+  });
+
+export type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;

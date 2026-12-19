@@ -295,7 +295,7 @@ describe("Phase 5 budgets, transfers, and analytics views", () => {
 
     renderDashboard();
     await screen.findByText("Saldo tersedia");
-    const balanceBefore = screen.getByText(/Rp\s*6\.900\.000/);
+    const balanceBefore = await screen.findByText(/Rp\s*6\.900\.000/);
     expect(balanceBefore).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Tambah transaksi" }));

@@ -117,6 +117,61 @@ export function isNativeApp(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
+export type SyncEntityType = "account" | "category" | "transaction" | "budget";
+
+export const SYNC_ENTITY_TABLES: Record<
+  SyncEntityType,
+  "accounts" | "categories" | "transactions" | "budgets"
+> = {
+  account: "accounts",
+  category: "categories",
+  transaction: "transactions",
+  budget: "budgets",
+};
+
+export const REMOTE_ROW_SELECTS: Record<SyncEntityType, string> = {
+  account:
+    "id, user_id, name, type, opening_balance, currency, sync_version, deleted_at, created_at, updated_at",
+  category:
+    "id, user_id, name, kind, color, icon, sync_version, deleted_at, created_at, updated_at",
+  transaction:
+    "id, user_id, account_id, category_id, name, amount, kind, transaction_date, notes, sync_version, deleted_at, conflict_state, created_at, updated_at",
+  budget:
+    "id, user_id, category_id, name, amount, period_type, starts_at, ends_at, sync_version, deleted_at, created_at, updated_at",
+};
+
+const REMOTE_UPSERT_COMMANDS: Record<
+  SyncEntityType,
+  { command: string; key: string }
+> = {
+  account: { command: "upsert_remote_accounts", key: "accounts" },
+  category: { command: "upsert_remote_categories", key: "categories" },
+  transaction: { command: "upsert_remote_transactions", key: "transactions" },
+  budget: { command: "upsert_remote_budgets", key: "budgets" },
+};
+
+export async function applyRemoteRowsLocally(
+  userId: string,
+  entityType: SyncEntityType,
+  rows: Array<Record<string, unknown>>,
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const { command, key } = REMOTE_UPSERT_COMMANDS[entityType];
+  return invoke<number>(command, { userId, [key]: rows });
+}
+
+export async function discardPendingSyncForEntity(
+  userId: string,
+  entityType: SyncEntityType,
+  entityId: string,
+): Promise<number> {
+  return invoke<number>("discard_pending_sync_for_entity", {
+    userId,
+    entityType,
+    entityId,
+  });
+}
+
 export async function pingLocalStore(): Promise<string | null> {
   if (!isNativeApp()) return null;
   return invoke<string>("ping");
@@ -470,6 +525,73 @@ async function resolveRemoteCategoryId(
   return categoryId;
 }
 
+async function recordSyncConflict(
+  userId: string,
+  entityType: SyncEntityType,
+  entityId: string,
+  localPayload: unknown,
+  remotePayload: unknown,
+): Promise<void> {
+  // Keep a single pending conflict per entity so repeated sync retries don't pile up duplicates.
+  const existing = await supabase
+    .from("sync_conflicts")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("entity_type", entityType)
+    .eq("entity_id", entityId)
+    .eq("status", "pending")
+    .limit(1)
+    .maybeSingle();
+
+  if (existing.error) throw existing.error;
+
+  if (existing.data) {
+    const updateResult = await supabase
+      .from("sync_conflicts")
+      .update({ local_payload: localPayload, remote_payload: remotePayload })
+      .eq("id", existing.data.id)
+      .eq("user_id", userId);
+    if (updateResult.error) throw updateResult.error;
+    return;
+  }
+
+  const insertResult = await supabase.from("sync_conflicts").insert({
+    user_id: userId,
+    entity_type: entityType,
+    entity_id: entityId,
+    local_payload: localPayload,
+    remote_payload: remotePayload,
+  });
+  if (insertResult.error) throw insertResult.error;
+}
+
+async function detectRemoteConflict(
+  userId: string,
+  entityType: SyncEntityType,
+  payload: { id: string; sync_version: number },
+): Promise<boolean> {
+  const remoteResult = await supabase
+    .from(SYNC_ENTITY_TABLES[entityType])
+    .select(REMOTE_ROW_SELECTS[entityType])
+    .eq("id", payload.id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (remoteResult.error) throw remoteResult.error;
+  const remote = remoteResult.data as unknown as {
+    sync_version?: number;
+  } | null;
+
+  if (
+    remote &&
+    Number(remote.sync_version ?? 0) > Number(payload.sync_version ?? 0)
+  ) {
+    await recordSyncConflict(userId, entityType, payload.id, payload, remote);
+    return true;
+  }
+  return false;
+}
+
 export async function syncPendingMutations(
   expectedUserId?: string,
 ): Promise<number> {
@@ -500,6 +622,15 @@ export async function syncPendingMutations(
           continue;
         }
 
+        if (await detectRemoteConflict(userId, "account", payload)) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "Konflik sinkronisasi: data dompet di server lebih baru",
+          });
+          continue;
+        }
+
         const writeResult = await supabase
           .from("accounts")
           .upsert(accountPayloadToRemote(payload, userId), {
@@ -516,6 +647,15 @@ export async function syncPendingMutations(
             userId,
             outboxId: item.id,
             error: "ID kategori bukan UUID yang valid",
+          });
+          continue;
+        }
+
+        if (await detectRemoteConflict(userId, "category", payload)) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "Konflik sinkronisasi: data kategori di server lebih baru",
           });
           continue;
         }
@@ -545,26 +685,7 @@ export async function syncPendingMutations(
           payload.category_id,
         );
 
-        const remoteResult = await supabase
-          .from("budgets")
-          .select("id, sync_version, updated_at")
-          .eq("id", payload.id)
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (remoteResult.error) throw remoteResult.error;
-
-        if (
-          remoteResult.data &&
-          remoteResult.data.sync_version > payload.sync_version
-        ) {
-          await supabase.from("sync_conflicts").insert({
-            user_id: userId,
-            entity_type: "budget",
-            entity_id: payload.id,
-            local_payload: payload,
-            remote_payload: remoteResult.data,
-          });
+        if (await detectRemoteConflict(userId, "budget", payload)) {
           await invoke("record_sync_error", {
             userId,
             outboxId: item.id,
@@ -611,26 +732,7 @@ export async function syncPendingMutations(
           payload.category_id,
         );
 
-        const remoteResult = await supabase
-          .from("transactions")
-          .select("id, sync_version, updated_at")
-          .eq("id", payload.id)
-          .eq("user_id", userId)
-          .maybeSingle();
-
-        if (remoteResult.error) throw remoteResult.error;
-
-        if (
-          remoteResult.data &&
-          remoteResult.data.sync_version > payload.sync_version
-        ) {
-          await supabase.from("sync_conflicts").insert({
-            user_id: userId,
-            entity_type: "transaction",
-            entity_id: payload.id,
-            local_payload: payload,
-            remote_payload: remoteResult.data,
-          });
+        if (await detectRemoteConflict(userId, "transaction", payload)) {
           await invoke("record_sync_error", {
             userId,
             outboxId: item.id,

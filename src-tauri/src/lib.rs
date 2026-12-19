@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::Manager;
 use uuid::Uuid;
@@ -1736,6 +1737,31 @@ impl LocalDatabase {
             .map_err(|error| error.to_string())
     }
 
+    pub fn discard_pending_sync_for_entity_for_user(
+        &self,
+        user_id: &str,
+        entity_type: &str,
+        entity_id: &str,
+    ) -> Result<usize, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_entity_id = validate_entity_uuid(entity_id, "entity_id")?;
+        let normalized_type = entity_type.trim().to_lowercase();
+        if !matches!(
+            normalized_type.as_str(),
+            "account" | "category" | "transaction" | "budget"
+        ) {
+            return Err("Jenis entitas sinkronisasi tidak valid.".to_string());
+        }
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "delete from sync_outbox
+                 where user_id = ?1 and entity_type = ?2 and entity_id = ?3",
+                params![canonical_user_id, normalized_type, canonical_entity_id],
+            )
+            .map_err(|error| error.to_string())
+    }
+
     pub fn complete_sync_item_for_user(&self, user_id: &str, outbox_id: &str) -> Result<(), String> {
         let canonical_user_id = validate_user_id(user_id)?;
         let connection = self.connection.lock().map_err(|error| error.to_string())?;
@@ -1786,6 +1812,44 @@ impl LocalDatabase {
             .map_err(|error| error.to_string())?;
         Ok(SyncStatus { pending, conflicts })
     }
+}
+
+const MAX_EXPORT_BYTES: usize = 50 * 1024 * 1024;
+
+fn sanitize_export_file_name(file_name: &str) -> Result<String, String> {
+    let trimmed = file_name.trim();
+    if trimmed.is_empty() || trimmed.len() > 120 {
+        return Err("Nama berkas ekspor tidak valid.".to_string());
+    }
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+    {
+        return Err("Nama berkas ekspor mengandung karakter yang tidak diizinkan.".to_string());
+    }
+    if trimmed.starts_with('.') || trimmed.contains("..") {
+        return Err("Nama berkas ekspor tidak valid.".to_string());
+    }
+    let lower = trimmed.to_lowercase();
+    if !(lower.ends_with(".csv") || lower.ends_with(".json")) {
+        return Err("Format berkas ekspor harus CSV atau JSON.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn resolve_unique_export_path(dir: &Path, file_name: &str) -> PathBuf {
+    let candidate = dir.join(file_name);
+    if !candidate.exists() {
+        return candidate;
+    }
+    let (stem, ext) = file_name.rsplit_once('.').unwrap_or((file_name, ""));
+    for index in 1..1000 {
+        let next = dir.join(format!("{stem} ({index}).{ext}"));
+        if !next.exists() {
+            return next;
+        }
+    }
+    dir.join(format!("{stem}-{}.{ext}", Uuid::new_v4()))
 }
 
 fn enqueue_sync_upsert(
@@ -2439,6 +2503,38 @@ fn get_sync_status(
     state.get_sync_status_for_user(&user_id)
 }
 
+#[tauri::command]
+fn discard_pending_sync_for_entity(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    entity_type: String,
+    entity_id: String,
+) -> Result<usize, String> {
+    state.discard_pending_sync_for_entity_for_user(&user_id, &entity_type, &entity_id)
+}
+
+#[tauri::command]
+fn export_file(
+    app: tauri::AppHandle,
+    file_name: String,
+    contents: String,
+) -> Result<String, String> {
+    let safe_name = sanitize_export_file_name(&file_name)?;
+    if contents.len() > MAX_EXPORT_BYTES {
+        return Err("Berkas ekspor terlalu besar.".to_string());
+    }
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().document_dir())
+        .or_else(|_| app.path().home_dir())
+        .map_err(|error| error.to_string())?;
+    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let target = resolve_unique_export_path(&dir, &safe_name);
+    fs::write(&target, contents.as_bytes()).map_err(|error| error.to_string())?;
+    Ok(target.to_string_lossy().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -2483,7 +2579,9 @@ pub fn run() {
             list_pending_sync,
             complete_sync_item,
             record_sync_error,
-            get_sync_status
+            get_sync_status,
+            discard_pending_sync_for_entity,
+            export_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -2927,5 +3025,68 @@ mod tests {
             .expect("delete transfer");
         db.delete_account_for_user(user_a(), &dest.id)
             .expect("delete dest");
+    }
+
+    #[test]
+    fn discard_pending_sync_removes_only_target_entity() {
+        let db = LocalDatabase::open_in_memory().expect("open db");
+        let account = db.ensure_default_account_for_user(user_a()).expect("acct");
+        let category = db
+            .create_category_for_user(
+                user_a(),
+                UpsertCategoryInput {
+                    name: "Hiburan".to_string(),
+                    kind: "expense".to_string(),
+                    color: Some("#7c3aed".to_string()),
+                    icon: None,
+                },
+            )
+            .expect("cat");
+
+        assert!(
+            db.discard_pending_sync_for_entity_for_user(user_a(), "invalid", &account.id)
+                .is_err()
+        );
+        assert!(
+            db.discard_pending_sync_for_entity_for_user("local", "account", &account.id)
+                .is_err()
+        );
+
+        let removed = db
+            .discard_pending_sync_for_entity_for_user(user_a(), "account", &account.id)
+            .unwrap();
+        assert_eq!(removed, 1);
+
+        let outbox = db.list_pending_sync_for_user(user_a()).unwrap();
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].entity_id, category.id);
+
+        // Another user cannot discard user A's outbox entries.
+        assert_eq!(
+            db.discard_pending_sync_for_entity_for_user(user_b(), "category", &category.id)
+                .unwrap(),
+            0
+        );
+        assert_eq!(db.list_pending_sync_for_user(user_a()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn export_file_name_is_sanitized_and_paths_never_overwrite() {
+        assert!(sanitize_export_file_name("arca-transaksi-2026-12-19.csv").is_ok());
+        assert!(sanitize_export_file_name("arca-cadangan-2026-12-19.json").is_ok());
+        assert!(sanitize_export_file_name("../etc/passwd.csv").is_err());
+        assert!(sanitize_export_file_name("folder/file.csv").is_err());
+        assert!(sanitize_export_file_name(".hidden.csv").is_err());
+        assert!(sanitize_export_file_name("script.sh").is_err());
+        assert!(sanitize_export_file_name("").is_err());
+
+        let dir = std::env::temp_dir().join(format!("arca-export-test-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let first = resolve_unique_export_path(&dir, "data.csv");
+        assert_eq!(first, dir.join("data.csv"));
+        fs::write(&first, "a").unwrap();
+        let second = resolve_unique_export_path(&dir, "data.csv");
+        assert_eq!(second, dir.join("data (1).csv"));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -74,6 +74,8 @@ export type AuthContextValue = {
   checkVerificationStatus: () => Promise<ActionResult>;
   requestPasswordReset: (email: string) => Promise<ActionResult>;
   completePasswordReset: (newPassword: string) => Promise<ActionResult>;
+  updateProfileName: (fullName: string) => Promise<ActionResult>;
+  changePassword: (newPassword: string) => Promise<ActionResult>;
   signOut: () => Promise<void>;
 };
 
@@ -566,6 +568,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySession, session],
   );
 
+  const updateProfileName = useCallback(
+    async (fullName: string): Promise<ActionResult> => {
+      const { data, error } = await supabase.auth.updateUser({
+        data: { full_name: fullName.trim() },
+      });
+      if (error) {
+        return { ok: false, error: mapAuthErrorMessage(error) };
+      }
+      if (data.user) {
+        applySession(session ? { ...session, user: data.user } : null, {
+          recovery: false,
+        });
+      }
+      return { ok: true };
+    },
+    [applySession, session],
+  );
+
+  const changePassword = useCallback(
+    async (newPassword: string): Promise<ActionResult> => {
+      const { data, error } = await supabase.auth.updateUser({
+        password: newPassword,
+      });
+      if (error) {
+        return { ok: false, error: mapAuthErrorMessage(error) };
+      }
+      if (data.user && session) {
+        applySession({ ...session, user: data.user }, { recovery: false });
+      }
+      return { ok: true };
+    },
+    [applySession, session],
+  );
+
   const signOut = useCallback(async (): Promise<void> => {
     recoveryModeRef.current = false;
     try {
@@ -600,6 +636,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       checkVerificationStatus,
       requestPasswordReset,
       completePasswordReset,
+      updateProfileName,
+      changePassword,
       signOut,
     }),
     [
@@ -615,6 +653,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       checkVerificationStatus,
       requestPasswordReset,
       completePasswordReset,
+      updateProfileName,
+      changePassword,
       signOut,
     ],
   );

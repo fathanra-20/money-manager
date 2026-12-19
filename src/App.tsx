@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDownLeft,
   ArrowUpRight,
   CircleHelp,
@@ -43,6 +44,7 @@ import {
   deleteFinanceCategory,
   deleteFinanceTransaction,
   loadDashboardFinanceData,
+  runManualFinanceSync,
   updateFinanceAccount,
   updateFinanceBudget,
   updateFinanceCategory,
@@ -52,6 +54,16 @@ import {
   type BudgetSummary,
   type DashboardTransaction,
 } from "./lib/financeService";
+import { supabase } from "./lib/supabase";
+import {
+  subscribeFinanceRealtime,
+  type RealtimeStatus,
+} from "./lib/realtimeSync";
+import {
+  resolveSyncConflict,
+  type SyncConflictRecord,
+  type SyncConflictResolution,
+} from "./lib/syncConflictService";
 import type {
   LocalAccount,
   LocalBudget,
@@ -76,6 +88,7 @@ import { BudgetsView } from "./components/finance/BudgetsView";
 import { CategoryModal } from "./components/finance/CategoryModal";
 import { CategoriesView } from "./components/finance/CategoriesView";
 import { ConfirmDeleteDialog } from "./components/finance/ConfirmDeleteDialog";
+import { SettingsView } from "./components/finance/SettingsView";
 import { TransactionModal } from "./components/finance/TransactionModal";
 import { TransactionsView } from "./components/finance/TransactionsView";
 
@@ -84,7 +97,8 @@ type DashboardTab =
   | "transactions"
   | "accounts"
   | "categories"
-  | "budgets";
+  | "budgets"
+  | "settings";
 
 type DeleteTarget =
   | { kind: "transaction"; item: DashboardTransaction }
@@ -138,9 +152,14 @@ function DashboardView() {
   const [categories, setCategories] = useState<LocalCategory[]>([]);
   const [budgets, setBudgets] = useState<LocalBudget[]>([]);
   const [transactions, setTransactions] = useState<DashboardTransaction[]>([]);
+  const [conflicts, setConflicts] = useState<SyncConflictRecord[]>([]);
+  const [pendingOutboxCount, setPendingOutboxCount] = useState(0);
+  const [realtimeStatus, setRealtimeStatus] =
+    useState<RealtimeStatus>("disabled");
   const [defaultAccountId, setDefaultAccountId] = useState<string | undefined>(
     undefined,
   );
+  const realtimeTimerRef = useRef<number | null>(null);
 
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -179,6 +198,20 @@ function DashboardView() {
   const profileSubtext =
     displayName !== userEmail && userEmail ? userEmail : "Akun terverifikasi";
 
+  const applyFinanceSnapshot = useCallback(
+    (snapshot: Awaited<ReturnType<typeof loadDashboardFinanceData>>) => {
+      setAccounts(snapshot.accounts);
+      setCategories(snapshot.categories ?? []);
+      setBudgets(snapshot.budgets ?? []);
+      setTransactions(snapshot.transactions);
+      setConflicts(snapshot.conflicts ?? []);
+      setPendingOutboxCount(snapshot.pendingOutboxCount ?? 0);
+      setDefaultAccountId(snapshot.defaultAccountId);
+      setSyncLabel(snapshot.syncStateLabel);
+    },
+    [],
+  );
+
   useEffect(() => {
     if (!user?.id) return;
     let cancelled = false;
@@ -189,12 +222,7 @@ function DashboardView() {
       try {
         const snapshot = await loadDashboardFinanceData();
         if (cancelled) return;
-        setAccounts(snapshot.accounts);
-        setCategories(snapshot.categories ?? []);
-        setBudgets(snapshot.budgets ?? []);
-        setTransactions(snapshot.transactions);
-        setDefaultAccountId(snapshot.defaultAccountId);
-        setSyncLabel(snapshot.syncStateLabel);
+        applyFinanceSnapshot(snapshot);
       } catch (error) {
         if (cancelled) return;
         if (error instanceof AuthRequiredError) {
@@ -216,7 +244,39 @@ function DashboardView() {
     return () => {
       cancelled = true;
     };
-  }, [user?.id, signOut]);
+  }, [user?.id, signOut, applyFinanceSnapshot]);
+
+  // Live Supabase Realtime sync across devices and browser tabs.
+  useEffect(() => {
+    if (!user?.id) return;
+
+    const unsubscribe = subscribeFinanceRealtime(supabase, user.id, {
+      onStatus: setRealtimeStatus,
+      onChange: () => {
+        if (realtimeTimerRef.current !== null) {
+          window.clearTimeout(realtimeTimerRef.current);
+        }
+        realtimeTimerRef.current = window.setTimeout(() => {
+          realtimeTimerRef.current = null;
+          void loadDashboardFinanceData()
+            .then((snapshot) => {
+              applyFinanceSnapshot(snapshot);
+            })
+            .catch(() => {
+              // Silent background refresh ignores transient disconnects.
+            });
+        }, 350);
+      },
+    });
+
+    return () => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
+      }
+      unsubscribe();
+    };
+  }, [user?.id, applyFinanceSnapshot]);
 
   const { summaries: accountSummaries, totalBalance } = useMemo(
     () => computeAccountSummaries(accounts, transactions),
@@ -525,6 +585,37 @@ function DashboardView() {
     }
   }
 
+  async function handleManualSync() {
+    try {
+      const snapshot = await runManualFinanceSync();
+      applyFinanceSnapshot(snapshot);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        void signOut();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async function handleResolveConflict(
+    conflict: SyncConflictRecord,
+    resolution: SyncConflictResolution,
+  ) {
+    try {
+      await resolveSyncConflict(conflict, resolution);
+      setConflicts((items) => items.filter((item) => item.id !== conflict.id));
+      const snapshot = await loadDashboardFinanceData();
+      applyFinanceSnapshot(snapshot);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        void signOut();
+        return;
+      }
+      throw error;
+    }
+  }
+
   const pageMeta: Record<DashboardTab, { overline: string; title: string }> = {
     overview: {
       overline: "Ringkasan keuangan",
@@ -545,6 +636,10 @@ function DashboardView() {
     budgets: {
       overline: "Kontrol batas pengeluaran",
       title: "Anggaran",
+    },
+    settings: {
+      overline: "Preferensi, sinkronisasi & ekspor",
+      title: "Pengaturan",
     },
   };
 
@@ -610,9 +705,24 @@ function DashboardView() {
         </nav>
 
         <div className="sidebar-footer">
-          <button className="nav-item" type="button">
+          <button
+            className={
+              activeTab === "settings" ? "nav-item nav-item--active" : "nav-item"
+            }
+            type="button"
+            aria-current={activeTab === "settings" ? "page" : undefined}
+            onClick={() => handleNavSelect("settings")}
+          >
             <Settings size={19} strokeWidth={1.8} />
             <span>Pengaturan</span>
+            {conflicts.length > 0 && (
+              <span
+                className="nav-badge"
+                aria-label={`${conflicts.length} konflik sinkronisasi`}
+              >
+                {conflicts.length}
+              </span>
+            )}
           </button>
           <div className="profile">
             <span className="avatar" aria-hidden="true">
@@ -690,6 +800,25 @@ function DashboardView() {
               role="alert"
             >
               <span>{dataError}</span>
+            </div>
+          )}
+
+          {conflicts.length > 0 && activeTab !== "settings" && (
+            <div className="conflict-banner" role="alert">
+              <div className="conflict-banner-copy">
+                <AlertTriangle size={17} aria-hidden="true" />
+                <span>
+                  Terdapat {conflicts.length} konflik sinkronisasi yang
+                  memerlukan keputusan Anda.
+                </span>
+              </div>
+              <button
+                type="button"
+                className="auth-secondary-button"
+                onClick={() => setActiveTab("settings")}
+              >
+                Tinjau konflik
+              </button>
             </div>
           )}
 
@@ -1101,6 +1230,22 @@ function DashboardView() {
                 setDeleteTarget({ kind: "budget", item: budget });
               }}
               onManageCategories={() => setActiveTab("categories")}
+            />
+          )}
+
+          {activeTab === "settings" && (
+            <SettingsView
+              accounts={accounts}
+              categories={categories}
+              budgets={budgets}
+              transactions={transactions}
+              conflicts={conflicts}
+              pendingOutboxCount={pendingOutboxCount}
+              syncLabel={syncLabel}
+              realtimeStatus={realtimeStatus}
+              formatRupiah={formatRupiah}
+              onManualSync={handleManualSync}
+              onResolveConflict={handleResolveConflict}
             />
           )}
         </section>

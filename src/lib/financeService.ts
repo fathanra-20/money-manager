@@ -12,6 +12,7 @@ import {
   deleteLocalTransaction,
   ensureLocalDefaultAccount,
   ensureLocalDefaultCategories,
+  getLocalSyncStatus,
   isNativeApp,
   listLocalAccounts,
   listLocalBudgets,
@@ -27,6 +28,10 @@ import {
   type LocalCategory,
   type LocalTransaction,
 } from "./localStore";
+import {
+  fetchPendingSyncConflictsForUser,
+  type SyncConflictRecord,
+} from "./syncConflictService";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -94,6 +99,8 @@ export type DashboardFinanceSnapshot = {
   categories?: LocalCategory[];
   budgets?: LocalBudget[];
   transactions: DashboardTransaction[];
+  conflicts?: SyncConflictRecord[];
+  pendingOutboxCount?: number;
   defaultAccountId: string;
   openingBalanceTotal: number;
   syncStateLabel: string;
@@ -778,12 +785,23 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
       }
     }
 
-    const [accounts, categories, budgets, rawTransactions] = await Promise.all([
-      listLocalAccounts(user.id),
-      listLocalCategories(user.id),
-      listLocalBudgets(user.id),
-      listLocalTransactions(user.id),
-    ]);
+    const [accounts, categories, budgets, rawTransactions, syncStatus] =
+      await Promise.all([
+        listLocalAccounts(user.id),
+        listLocalCategories(user.id),
+        listLocalBudgets(user.id),
+        listLocalTransactions(user.id),
+        getLocalSyncStatus(user.id),
+      ]);
+
+    let conflicts: SyncConflictRecord[] = [];
+    if (online) {
+      try {
+        conflicts = await fetchPendingSyncConflictsForUser(user.id);
+      } catch {
+        conflicts = [];
+      }
+    }
 
     const accountMap = new Map(accounts.map((item) => [item.id, item]));
     const categoryMap = new Map(categories.map((item) => [item.id, item]));
@@ -792,6 +810,8 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
       accounts,
       categories,
       budgets,
+      conflicts,
+      pendingOutboxCount: syncStatus?.pending ?? 0,
       transactions: rawTransactions.map((row) =>
         mapTransactionToDashboard(row, accountMap, categoryMap),
       ),
@@ -804,23 +824,25 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
     };
   }
 
-  const [accounts, categories, budgetsResult, txResult] = await Promise.all([
-    ensureRemoteDefaultAccount(user.id),
-    ensureRemoteDefaultCategories(user.id),
-    supabase
-      .from("budgets")
-      .select(BUDGET_SELECT)
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .order("created_at", { ascending: false }),
-    supabase
-      .from("transactions")
-      .select(TRANSACTION_SELECT)
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .order("transaction_date", { ascending: false })
-      .order("created_at", { ascending: false }),
-  ]);
+  const [accounts, categories, budgetsResult, txResult, conflictsResult] =
+    await Promise.all([
+      ensureRemoteDefaultAccount(user.id),
+      ensureRemoteDefaultCategories(user.id),
+      supabase
+        .from("budgets")
+        .select(BUDGET_SELECT)
+        .eq("user_id", user.id)
+        .is("deleted_at", null)
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("transactions")
+        .select(TRANSACTION_SELECT)
+        .eq("user_id", user.id)
+        .is("deleted_at", null)
+        .order("transaction_date", { ascending: false })
+        .order("created_at", { ascending: false }),
+      fetchPendingSyncConflictsForUser(user.id).catch(() => [] as SyncConflictRecord[]),
+    ]);
 
   if (budgetsResult.error) throw budgetsResult.error;
   if (txResult.error) throw txResult.error;
@@ -832,6 +854,8 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
     accounts,
     categories,
     budgets: (budgetsResult.data ?? []) as LocalBudget[],
+    conflicts: conflictsResult,
+    pendingOutboxCount: 0,
     transactions: ((txResult.data ?? []) as LocalTransaction[]).map((row) =>
       mapTransactionToDashboard(row, accountMap, categoryMap),
     ),
@@ -842,6 +866,14 @@ export async function loadDashboardFinanceData(): Promise<DashboardFinanceSnapsh
     ),
     syncStateLabel: "Tersinkron",
   };
+}
+
+export async function runManualFinanceSync(): Promise<DashboardFinanceSnapshot> {
+  const user = await requireVerifiedSessionUser();
+  if (isNativeApp()) {
+    await syncPendingMutations(user.id);
+  }
+  return loadDashboardFinanceData();
 }
 
 // --- Accounts CRUD ---

@@ -179,7 +179,7 @@ describe("Phase 4 finance CRUD views", () => {
 
     // Create
     await user.click(screen.getByRole("button", { name: "Tambah dompet" }));
-    await user.type(screen.getByLabelText("Nama dompet"), "BCA Utama");
+    await user.type(await screen.findByLabelText("Nama dompet"), "BCA Utama");
     await user.selectOptions(screen.getByLabelText("Jenis dompet"), "bank");
     const balanceInput = screen.getByLabelText("Saldo awal (IDR)");
     await user.clear(balanceInput);
@@ -266,7 +266,10 @@ describe("Phase 4 finance CRUD views", () => {
 
     // Create
     await user.click(screen.getByRole("button", { name: "Tambah kategori" }));
-    await user.type(screen.getByLabelText("Nama kategori"), "Kesehatan");
+    await user.type(
+      await screen.findByLabelText("Nama kategori"),
+      "Kesehatan",
+    );
     await user.click(screen.getByRole("radio", { name: "Warna #2f8e69" }));
     await user.click(screen.getByRole("button", { name: "Simpan kategori" }));
 
@@ -359,7 +362,7 @@ describe("Phase 4 finance CRUD views", () => {
     await user.click(
       screen.getByRole("button", { name: "Ubah transaksi Nasi padang" }),
     );
-    const amountInput = screen.getByLabelText("Jumlah (IDR)");
+    const amountInput = await screen.findByLabelText("Jumlah (IDR)");
     await user.clear(amountInput);
     await user.type(amountInput, "60000");
     await user.click(screen.getByRole("button", { name: "Simpan perubahan" }));

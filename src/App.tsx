@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -18,14 +26,6 @@ import {
   Trash2,
   WalletCards,
 } from "lucide-react";
-import {
-  Area,
-  AreaChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import "./App.css";
 import { useAuth } from "./lib/authContext";
 import { navigate, useRoutePath } from "./lib/router";
@@ -81,16 +81,54 @@ import { ForgotPasswordPage } from "./components/auth/ForgotPasswordPage";
 import { ResetPasswordPage } from "./components/auth/ResetPasswordPage";
 import { AuthCallbackPage } from "./components/auth/AuthCallbackPage";
 import { UnverifiedEmailPage } from "./components/auth/UnverifiedEmailPage";
-import { AccountModal } from "./components/finance/AccountModal";
-import { AccountsView } from "./components/finance/AccountsView";
-import { BudgetModal } from "./components/finance/BudgetModal";
-import { BudgetsView } from "./components/finance/BudgetsView";
-import { CategoryModal } from "./components/finance/CategoryModal";
-import { CategoriesView } from "./components/finance/CategoriesView";
 import { ConfirmDeleteDialog } from "./components/finance/ConfirmDeleteDialog";
-import { SettingsView } from "./components/finance/SettingsView";
-import { TransactionModal } from "./components/finance/TransactionModal";
-import { TransactionsView } from "./components/finance/TransactionsView";
+
+const CashflowChart = lazy(() => import("./components/finance/CashflowChart"));
+const TransactionsView = lazy(() =>
+  import("./components/finance/TransactionsView").then((m) => ({
+    default: m.TransactionsView,
+  })),
+);
+const AccountsView = lazy(() =>
+  import("./components/finance/AccountsView").then((m) => ({
+    default: m.AccountsView,
+  })),
+);
+const CategoriesView = lazy(() =>
+  import("./components/finance/CategoriesView").then((m) => ({
+    default: m.CategoriesView,
+  })),
+);
+const BudgetsView = lazy(() =>
+  import("./components/finance/BudgetsView").then((m) => ({
+    default: m.BudgetsView,
+  })),
+);
+const SettingsView = lazy(() =>
+  import("./components/finance/SettingsView").then((m) => ({
+    default: m.SettingsView,
+  })),
+);
+const TransactionModal = lazy(() =>
+  import("./components/finance/TransactionModal").then((m) => ({
+    default: m.TransactionModal,
+  })),
+);
+const AccountModal = lazy(() =>
+  import("./components/finance/AccountModal").then((m) => ({
+    default: m.AccountModal,
+  })),
+);
+const CategoryModal = lazy(() =>
+  import("./components/finance/CategoryModal").then((m) => ({
+    default: m.CategoryModal,
+  })),
+);
+const BudgetModal = lazy(() =>
+  import("./components/finance/BudgetModal").then((m) => ({
+    default: m.BudgetModal,
+  })),
+);
 
 type DashboardTab =
   | "overview"
@@ -908,55 +946,15 @@ function DashboardView() {
                     role="img"
                     aria-label={`Grafik pergerakan saldo ${analytics.windowLabel}`}
                   >
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={analytics.points}
-                        margin={{ top: 12, right: 4, bottom: 0, left: -18 }}
-                      >
-                        <defs>
-                          <linearGradient
-                            id="balanceFill"
-                            x1="0"
-                            y1="0"
-                            x2="0"
-                            y2="1"
-                          >
-                            <stop
-                              offset="0%"
-                              stopColor="#3158d4"
-                              stopOpacity={0.18}
-                            />
-                            <stop
-                              offset="100%"
-                              stopColor="#3158d4"
-                              stopOpacity={0}
-                            />
-                          </linearGradient>
-                        </defs>
-                        <XAxis
-                          dataKey="label"
-                          axisLine={false}
-                          tickLine={false}
-                          tick={{ fill: "#8a9099", fontSize: 12 }}
-                        />
-                        <YAxis
-                          axisLine={false}
-                          tickLine={false}
-                          tick={{ fill: "#8a9099", fontSize: 12 }}
-                          tickFormatter={(value) => `${value}jt`}
-                        />
-                        <Tooltip
-                          formatter={(value) => [`Rp ${value} juta`, "Saldo"]}
-                        />
-                        <Area
-                          type="monotone"
-                          dataKey="balance"
-                          stroke="#3158d4"
-                          strokeWidth={2.5}
-                          fill="url(#balanceFill)"
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
+                    <Suspense
+                      fallback={
+                        <div className="empty-state" aria-busy="true">
+                          Memuat grafik arus kas...
+                        </div>
+                      }
+                    >
+                      <CashflowChart points={analytics.points} />
+                    </Suspense>
                   </div>
                 </article>
 
@@ -1147,142 +1145,161 @@ function DashboardView() {
             </>
           )}
 
-          {activeTab === "transactions" && (
-            <TransactionsView
-              transactions={transactions}
-              accounts={accounts}
-              categories={categories}
-              isLoading={isLoadingData}
-              focusSearchTrigger={focusSearchTrigger}
-              formatRupiah={formatRupiah}
-              onAdd={openNewTransactionModal}
-              onEdit={(tx) => {
-                setEditingTx(tx);
-                setTxModalOpen(true);
-              }}
-              onDelete={(tx) => {
-                setDeleteError(null);
-                setDeleteTarget({ kind: "transaction", item: tx });
-              }}
-            />
-          )}
+          <Suspense
+            fallback={
+              <div className="panel empty-state" aria-busy="true">
+                <LoaderCircle size={18} className="spin" aria-hidden="true" />
+                <span>Memuat halaman...</span>
+              </div>
+            }
+          >
+            {activeTab === "transactions" && (
+              <TransactionsView
+                transactions={transactions}
+                accounts={accounts}
+                categories={categories}
+                isLoading={isLoadingData}
+                focusSearchTrigger={focusSearchTrigger}
+                formatRupiah={formatRupiah}
+                onAdd={openNewTransactionModal}
+                onEdit={(tx) => {
+                  setEditingTx(tx);
+                  setTxModalOpen(true);
+                }}
+                onDelete={(tx) => {
+                  setDeleteError(null);
+                  setDeleteTarget({ kind: "transaction", item: tx });
+                }}
+              />
+            )}
 
-          {activeTab === "accounts" && (
-            <AccountsView
-              summaries={accountSummaries}
-              totalBalance={totalBalance}
-              isLoading={isLoadingData}
-              formatRupiah={formatRupiah}
-              onAdd={() => {
-                setEditingAccount(null);
-                setAccountModalOpen(true);
-              }}
-              onEdit={(account) => {
-                setEditingAccount(account);
-                setAccountModalOpen(true);
-              }}
-              onDelete={(account) => {
-                setDeleteError(null);
-                setDeleteTarget({ kind: "account", item: account });
-              }}
-            />
-          )}
+            {activeTab === "accounts" && (
+              <AccountsView
+                summaries={accountSummaries}
+                totalBalance={totalBalance}
+                isLoading={isLoadingData}
+                formatRupiah={formatRupiah}
+                onAdd={() => {
+                  setEditingAccount(null);
+                  setAccountModalOpen(true);
+                }}
+                onEdit={(account) => {
+                  setEditingAccount(account);
+                  setAccountModalOpen(true);
+                }}
+                onDelete={(account) => {
+                  setDeleteError(null);
+                  setDeleteTarget({ kind: "account", item: account });
+                }}
+              />
+            )}
 
-          {activeTab === "categories" && (
-            <CategoriesView
-              categories={categories}
-              transactions={transactions}
-              isLoading={isLoadingData}
-              formatRupiah={formatRupiah}
-              onAdd={(defaultKind) => {
-                setEditingCategory(null);
-                setCategoryDefaultKind(defaultKind);
-                setCategoryModalOpen(true);
-              }}
-              onEdit={(category) => {
-                setEditingCategory(category);
-                setCategoryModalOpen(true);
-              }}
-              onDelete={(category) => {
-                setDeleteError(null);
-                setDeleteTarget({ kind: "category", item: category });
-              }}
-            />
-          )}
+            {activeTab === "categories" && (
+              <CategoriesView
+                categories={categories}
+                transactions={transactions}
+                isLoading={isLoadingData}
+                formatRupiah={formatRupiah}
+                onAdd={(defaultKind) => {
+                  setEditingCategory(null);
+                  setCategoryDefaultKind(defaultKind);
+                  setCategoryModalOpen(true);
+                }}
+                onEdit={(category) => {
+                  setEditingCategory(category);
+                  setCategoryModalOpen(true);
+                }}
+                onDelete={(category) => {
+                  setDeleteError(null);
+                  setDeleteTarget({ kind: "category", item: category });
+                }}
+              />
+            )}
 
-          {activeTab === "budgets" && (
-            <BudgetsView
-              summaries={budgetSummaries}
-              expenseBreakdown={expenseByCategory}
-              totalExpense={allTimeExpense}
-              isLoading={isLoadingData}
-              formatRupiah={formatRupiah}
-              onAdd={() => {
-                setEditingBudget(null);
-                setBudgetModalOpen(true);
-              }}
-              onEdit={(budget) => {
-                setEditingBudget(budget);
-                setBudgetModalOpen(true);
-              }}
-              onDelete={(budget) => {
-                setDeleteError(null);
-                setDeleteTarget({ kind: "budget", item: budget });
-              }}
-              onManageCategories={() => setActiveTab("categories")}
-            />
-          )}
+            {activeTab === "budgets" && (
+              <BudgetsView
+                summaries={budgetSummaries}
+                expenseBreakdown={expenseByCategory}
+                totalExpense={allTimeExpense}
+                isLoading={isLoadingData}
+                formatRupiah={formatRupiah}
+                onAdd={() => {
+                  setEditingBudget(null);
+                  setBudgetModalOpen(true);
+                }}
+                onEdit={(budget) => {
+                  setEditingBudget(budget);
+                  setBudgetModalOpen(true);
+                }}
+                onDelete={(budget) => {
+                  setDeleteError(null);
+                  setDeleteTarget({ kind: "budget", item: budget });
+                }}
+                onManageCategories={() => setActiveTab("categories")}
+              />
+            )}
 
-          {activeTab === "settings" && (
-            <SettingsView
-              accounts={accounts}
-              categories={categories}
-              budgets={budgets}
-              transactions={transactions}
-              conflicts={conflicts}
-              pendingOutboxCount={pendingOutboxCount}
-              syncLabel={syncLabel}
-              realtimeStatus={realtimeStatus}
-              formatRupiah={formatRupiah}
-              onManualSync={handleManualSync}
-              onResolveConflict={handleResolveConflict}
-            />
-          )}
+            {activeTab === "settings" && (
+              <SettingsView
+                accounts={accounts}
+                categories={categories}
+                budgets={budgets}
+                transactions={transactions}
+                conflicts={conflicts}
+                pendingOutboxCount={pendingOutboxCount}
+                syncLabel={syncLabel}
+                realtimeStatus={realtimeStatus}
+                formatRupiah={formatRupiah}
+                onManualSync={handleManualSync}
+                onResolveConflict={handleResolveConflict}
+              />
+            )}
+          </Suspense>
         </section>
       </main>
 
-      <TransactionModal
-        isOpen={txModalOpen}
-        editingTransaction={editingTx}
-        accounts={accounts}
-        categories={categories}
-        defaultAccountId={defaultAccountId}
-        onClose={() => setTxModalOpen(false)}
-        onSubmit={handleSaveTransaction}
-      />
+      <Suspense fallback={null}>
+        {txModalOpen && (
+          <TransactionModal
+            isOpen={txModalOpen}
+            editingTransaction={editingTx}
+            accounts={accounts}
+            categories={categories}
+            defaultAccountId={defaultAccountId}
+            onClose={() => setTxModalOpen(false)}
+            onSubmit={handleSaveTransaction}
+          />
+        )}
 
-      <AccountModal
-        isOpen={accountModalOpen}
-        editingAccount={editingAccount}
-        onClose={() => setAccountModalOpen(false)}
-        onSubmit={handleSaveAccount}
-      />
+        {accountModalOpen && (
+          <AccountModal
+            isOpen={accountModalOpen}
+            editingAccount={editingAccount}
+            onClose={() => setAccountModalOpen(false)}
+            onSubmit={handleSaveAccount}
+          />
+        )}
 
-      <CategoryModal
-        isOpen={categoryModalOpen}
-        editingCategory={editingCategory}
-        defaultKind={categoryDefaultKind}
-        onClose={() => setCategoryModalOpen(false)}
-        onSubmit={handleSaveCategory}
-      />
+        {categoryModalOpen && (
+          <CategoryModal
+            isOpen={categoryModalOpen}
+            editingCategory={editingCategory}
+            defaultKind={categoryDefaultKind}
+            onClose={() => setCategoryModalOpen(false)}
+            onSubmit={handleSaveCategory}
+          />
+        )}
 
-      <BudgetModal
-        isOpen={budgetModalOpen}
-        editingBudget={editingBudget}
-        categories={categories}
-        onClose={() => setBudgetModalOpen(false)}
-        onSubmit={handleSaveBudget}
-      />
+        {budgetModalOpen && (
+          <BudgetModal
+            isOpen={budgetModalOpen}
+            editingBudget={editingBudget}
+            categories={categories}
+            onClose={() => setBudgetModalOpen(false)}
+            onSubmit={handleSaveBudget}
+          />
+        )}
+      </Suspense>
 
       <ConfirmDeleteDialog
         isOpen={Boolean(deleteTarget)}

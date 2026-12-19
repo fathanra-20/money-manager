@@ -14,6 +14,42 @@ export default defineConfig(() => ({
     setupFiles: ["./src/test/setup.ts"],
   },
 
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-react",
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+              priority: 40,
+            },
+            {
+              name: "vendor-supabase",
+              test: /node_modules[\\/]@supabase[\\/]/,
+              priority: 30,
+            },
+            {
+              name: "vendor-charts",
+              test: /node_modules[\\/](recharts|d3-|victory-vendor|es-toolkit|decimal\.js-light|recharts-scale)/,
+              priority: 25,
+            },
+            {
+              name: "vendor-forms",
+              test: /node_modules[\\/](react-hook-form|zod|@hookform)[\\/]/,
+              priority: 20,
+            },
+            {
+              name: "vendor-icons",
+              test: /node_modules[\\/]lucide-react[\\/]/,
+              priority: 15,
+            },
+          ],
+        },
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

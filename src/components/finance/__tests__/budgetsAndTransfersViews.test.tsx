@@ -207,9 +207,14 @@ describe("Phase 5 budgets, transfers, and analytics views", () => {
     await screen.findByText("Saldo tersedia");
 
     await user.click(screen.getByRole("button", { name: "Anggaran" }));
-    await user.click(screen.getByRole("button", { name: "Tambah anggaran" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Tambah anggaran" }),
+    );
 
-    await user.type(screen.getByLabelText("Nama anggaran"), "Makan Desember");
+    await user.type(
+      await screen.findByLabelText("Nama anggaran"),
+      "Makan Desember",
+    );
     await user.selectOptions(
       screen.getByLabelText("Kategori pengeluaran"),
       CAT_FOOD,
@@ -299,7 +304,7 @@ describe("Phase 5 budgets, transfers, and analytics views", () => {
     expect(balanceBefore).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Tambah transaksi" }));
-    await user.click(screen.getByRole("radio", { name: "Transfer" }));
+    await user.click(await screen.findByRole("radio", { name: "Transfer" }));
     await user.type(screen.getByLabelText("Nama transaksi"), "Setor tunai");
     await user.type(screen.getByLabelText("Jumlah (IDR)"), "200000");
     await user.selectOptions(screen.getByLabelText("Dari dompet"), ACCT_CASH);
@@ -325,7 +330,7 @@ describe("Phase 5 budgets, transfers, and analytics views", () => {
     // Filter by Transfer on Transaksi tab
     await user.click(screen.getByRole("button", { name: "Transaksi" }));
     await user.selectOptions(
-      screen.getByLabelText("Filter jenis transaksi"),
+      await screen.findByLabelText("Filter jenis transaksi"),
       "transfer",
     );
     expect(screen.getByText("Setor tunai")).toBeInTheDocument();
@@ -340,7 +345,9 @@ describe("Phase 5 budgets, transfers, and analytics views", () => {
     // Default: Bulan ini (only Dec tx: income 0, expense 600k)
     const incomeCard = screen.getByText("Pemasukan").closest("article")!;
     expect(within(incomeCard).getByText(/Rp\s*0/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Rp\s*600\.000/).length).toBeGreaterThan(0);
+    expect(
+      (await screen.findAllByText(/Rp\s*600\.000/)).length,
+    ).toBeGreaterThan(0);
 
     // Switch to 6 bulan (includes Nov income 5M!)
     await user.click(screen.getByRole("tab", { name: "6 bulan" }));

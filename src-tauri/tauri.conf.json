@@ -20,12 +20,16 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://localhost:* ws://localhost:* http://127.0.0.1:* ws://127.0.0.1:* https://*.supabase.co wss://*.supabase.co"
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "category": "Finance",
+    "shortDescription": "Pengatur keuangan lintas platform dengan sinkronisasi cloud",
+    "longDescription": "Arca Money Manager membantu mencatat transaksi, dompet, kategori, transfer, dan anggaran secara offline-first dengan sinkronisasi otomatis ke Supabase.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

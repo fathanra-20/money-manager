@@ -18,6 +18,33 @@ export type LocalAccount = {
   updated_at: string;
 };
 
+export type UpsertAccountInput = {
+  name: string;
+  accountType: LocalAccount["type"];
+  openingBalance: number;
+  currency?: string;
+};
+
+export type LocalCategory = {
+  id: string;
+  user_id: string;
+  name: string;
+  kind: "income" | "expense";
+  color: string | null;
+  icon: string | null;
+  sync_version: number;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type UpsertCategoryInput = {
+  name: string;
+  kind: "income" | "expense";
+  color?: string | null;
+  icon?: string | null;
+};
+
 export type LocalTransaction = {
   id: string;
   user_id: string;
@@ -81,6 +108,66 @@ export async function listLocalAccounts(userId: string): Promise<LocalAccount[]>
   return invoke<LocalAccount[]>("list_accounts", { userId });
 }
 
+export async function createLocalAccount(
+  userId: string,
+  input: UpsertAccountInput,
+): Promise<LocalAccount> {
+  return invoke<LocalAccount>("create_account", { userId, input });
+}
+
+export async function updateLocalAccount(
+  userId: string,
+  accountId: string,
+  input: UpsertAccountInput,
+): Promise<LocalAccount> {
+  return invoke<LocalAccount>("update_account", { userId, accountId, input });
+}
+
+export async function deleteLocalAccount(
+  userId: string,
+  accountId: string,
+): Promise<void> {
+  return invoke<void>("delete_account", { userId, accountId });
+}
+
+export async function ensureLocalDefaultCategories(
+  userId: string,
+): Promise<LocalCategory[]> {
+  return invoke<LocalCategory[]>("ensure_default_categories", { userId });
+}
+
+export async function listLocalCategories(
+  userId: string,
+): Promise<LocalCategory[]> {
+  return invoke<LocalCategory[]>("list_categories", { userId });
+}
+
+export async function createLocalCategory(
+  userId: string,
+  input: UpsertCategoryInput,
+): Promise<LocalCategory> {
+  return invoke<LocalCategory>("create_category", { userId, input });
+}
+
+export async function updateLocalCategory(
+  userId: string,
+  categoryId: string,
+  input: UpsertCategoryInput,
+): Promise<LocalCategory> {
+  return invoke<LocalCategory>("update_category", {
+    userId,
+    categoryId,
+    input,
+  });
+}
+
+export async function deleteLocalCategory(
+  userId: string,
+  categoryId: string,
+): Promise<void> {
+  return invoke<void>("delete_category", { userId, categoryId });
+}
+
 export async function createLocalTransaction(
   userId: string,
   input: CreateTransactionInput,
@@ -97,6 +184,33 @@ export async function createLocalTransaction(
       notes: input.notes,
     },
   });
+}
+
+export async function updateLocalTransaction(
+  userId: string,
+  transactionId: string,
+  input: CreateTransactionInput,
+): Promise<LocalTransaction> {
+  return invoke<LocalTransaction>("update_transaction", {
+    userId,
+    transactionId,
+    input: {
+      accountId: input.accountId,
+      categoryId: input.categoryId,
+      name: input.name,
+      amount: input.amount,
+      kind: input.kind,
+      transactionDate: input.transactionDate,
+      notes: input.notes,
+    },
+  });
+}
+
+export async function deleteLocalTransaction(
+  userId: string,
+  transactionId: string,
+): Promise<void> {
+  return invoke<void>("delete_transaction", { userId, transactionId });
 }
 
 export async function listLocalTransactions(
@@ -126,15 +240,33 @@ function accountPayloadToRemote(payload: LocalAccount, userId: string) {
   };
 }
 
+function categoryPayloadToRemote(payload: LocalCategory, userId: string) {
+  return {
+    id: payload.id,
+    user_id: userId,
+    name: payload.name,
+    kind: payload.kind,
+    color: payload.color,
+    icon: payload.icon,
+    sync_version: payload.sync_version,
+    deleted_at: payload.deleted_at,
+    updated_at: payload.updated_at,
+  };
+}
+
 function transactionPayloadToRemote(
   payload: LocalTransaction,
   userId: string,
+  categoryIdOverride?: string | null,
 ) {
   return {
     id: payload.id,
     user_id: userId,
     account_id: payload.account_id,
-    category_id: payload.category_id,
+    category_id:
+      categoryIdOverride !== undefined
+        ? categoryIdOverride
+        : payload.category_id,
     name: payload.name,
     amount: payload.amount,
     kind: payload.kind,
@@ -148,13 +280,13 @@ function transactionPayloadToRemote(
 }
 
 async function pullRemoteState(userId: string): Promise<void> {
+  // Pull WITHOUT filtering deleted_at so remote soft-deletes propagate to SQLite.
   const accountsResult = await supabase
     .from("accounts")
     .select(
       "id, user_id, name, type, opening_balance, currency, sync_version, deleted_at, created_at, updated_at",
     )
-    .eq("user_id", userId)
-    .is("deleted_at", null);
+    .eq("user_id", userId);
 
   if (accountsResult.error) throw accountsResult.error;
   if (accountsResult.data && accountsResult.data.length > 0) {
@@ -164,13 +296,27 @@ async function pullRemoteState(userId: string): Promise<void> {
     });
   }
 
+  const categoriesResult = await supabase
+    .from("categories")
+    .select(
+      "id, user_id, name, kind, color, icon, sync_version, deleted_at, created_at, updated_at",
+    )
+    .eq("user_id", userId);
+
+  if (categoriesResult.error) throw categoriesResult.error;
+  if (categoriesResult.data && categoriesResult.data.length > 0) {
+    await invoke("upsert_remote_categories", {
+      userId,
+      categories: categoriesResult.data,
+    });
+  }
+
   const transactionsResult = await supabase
     .from("transactions")
     .select(
       "id, user_id, account_id, category_id, name, amount, kind, transaction_date, notes, sync_version, deleted_at, conflict_state, created_at, updated_at",
     )
-    .eq("user_id", userId)
-    .is("deleted_at", null);
+    .eq("user_id", userId);
 
   if (transactionsResult.error) throw transactionsResult.error;
   if (transactionsResult.data && transactionsResult.data.length > 0) {
@@ -205,6 +351,35 @@ async function ensureRemoteAccountExists(
 
   if (upsertResult.error) throw upsertResult.error;
   return true;
+}
+
+async function resolveRemoteCategoryId(
+  userId: string,
+  categoryId: string | null,
+): Promise<string | null> {
+  if (!categoryId || !UUID_REGEX.test(categoryId)) return null;
+
+  const remoteCategory = await supabase
+    .from("categories")
+    .select("id")
+    .eq("id", categoryId)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (remoteCategory.error) throw remoteCategory.error;
+  if (remoteCategory.data) return categoryId;
+
+  const localCategories = await listLocalCategories(userId);
+  const matching = localCategories.find(
+    (category) => category.id === categoryId,
+  );
+  if (!matching) return null;
+
+  const upsertResult = await supabase
+    .from("categories")
+    .upsert(categoryPayloadToRemote(matching, userId), { onConflict: "id" });
+  if (upsertResult.error) throw upsertResult.error;
+  return categoryId;
 }
 
 export async function syncPendingMutations(
@@ -244,6 +419,26 @@ export async function syncPendingMutations(
           });
         if (writeResult.error) throw writeResult.error;
       } else if (
+        item.entity_type === "category" &&
+        item.operation === "upsert"
+      ) {
+        const payload = JSON.parse(item.payload) as LocalCategory;
+        if (!UUID_REGEX.test(payload.id)) {
+          await invoke("record_sync_error", {
+            userId,
+            outboxId: item.id,
+            error: "ID kategori bukan UUID yang valid",
+          });
+          continue;
+        }
+
+        const writeResult = await supabase
+          .from("categories")
+          .upsert(categoryPayloadToRemote(payload, userId), {
+            onConflict: "id",
+          });
+        if (writeResult.error) throw writeResult.error;
+      } else if (
         item.entity_type === "transaction" &&
         item.operation === "upsert"
       ) {
@@ -269,6 +464,11 @@ export async function syncPendingMutations(
           });
           continue;
         }
+
+        const remoteCategoryId = await resolveRemoteCategoryId(
+          userId,
+          payload.category_id,
+        );
 
         const remoteResult = await supabase
           .from("transactions")
@@ -300,9 +500,12 @@ export async function syncPendingMutations(
 
         const writeResult = await supabase
           .from("transactions")
-          .upsert(transactionPayloadToRemote(payload, userId), {
-            onConflict: "id",
-          });
+          .upsert(
+            transactionPayloadToRemote(payload, userId, remoteCategoryId),
+            {
+              onConflict: "id",
+            },
+          );
 
         if (writeResult.error) throw writeResult.error;
       } else {

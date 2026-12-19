@@ -8,13 +8,15 @@ import {
   LoaderCircle,
   LogOut,
   Menu,
+  Pencil,
   Plus,
   ReceiptText,
   Search,
   Settings,
+  Tags,
   Target,
+  Trash2,
   WalletCards,
-  X,
 } from "lucide-react";
 import {
   Area,
@@ -30,22 +32,63 @@ import { navigate, useRoutePath } from "./lib/router";
 import { getUserDisplayName, getUserInitials } from "./lib/userProfile";
 import {
   AuthRequiredError,
-  addAuthenticatedTransaction,
+  computeAccountSummaries,
+  createFinanceAccount,
+  createFinanceCategory,
+  createFinanceTransaction,
+  deleteFinanceAccount,
+  deleteFinanceCategory,
+  deleteFinanceTransaction,
   loadDashboardFinanceData,
+  updateFinanceAccount,
+  updateFinanceCategory,
+  updateFinanceTransaction,
+  type AccountSummary,
   type DashboardTransaction,
 } from "./lib/financeService";
+import type { LocalAccount, LocalCategory } from "./lib/localStore";
+import type {
+  AccountFormValues,
+  CategoryFormValues,
+  TransactionFormValues,
+} from "./lib/financeSchemas";
 import { LoginPage } from "./components/auth/LoginPage";
 import { RegisterPage } from "./components/auth/RegisterPage";
 import { ForgotPasswordPage } from "./components/auth/ForgotPasswordPage";
 import { ResetPasswordPage } from "./components/auth/ResetPasswordPage";
 import { AuthCallbackPage } from "./components/auth/AuthCallbackPage";
 import { UnverifiedEmailPage } from "./components/auth/UnverifiedEmailPage";
+import { AccountModal } from "./components/finance/AccountModal";
+import { AccountsView } from "./components/finance/AccountsView";
+import { CategoryModal } from "./components/finance/CategoryModal";
+import { CategoriesView } from "./components/finance/CategoriesView";
+import { ConfirmDeleteDialog } from "./components/finance/ConfirmDeleteDialog";
+import { TransactionModal } from "./components/finance/TransactionModal";
+import { TransactionsView } from "./components/finance/TransactionsView";
 
-const navItems = [
-  { label: "Ringkasan", icon: LayoutDashboard, active: true },
-  { label: "Transaksi", icon: ReceiptText },
-  { label: "Dompet", icon: WalletCards },
-  { label: "Anggaran", icon: Target },
+type DashboardTab =
+  | "overview"
+  | "transactions"
+  | "accounts"
+  | "categories"
+  | "budgets";
+
+type DeleteTarget =
+  | { kind: "transaction"; item: DashboardTransaction }
+  | { kind: "account"; item: AccountSummary }
+  | { kind: "category"; item: LocalCategory }
+  | null;
+
+const navItems: ReadonlyArray<{
+  key: DashboardTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { key: "overview", label: "Ringkasan", icon: LayoutDashboard },
+  { key: "transactions", label: "Transaksi", icon: ReceiptText },
+  { key: "accounts", label: "Dompet", icon: WalletCards },
+  { key: "categories", label: "Kategori", icon: Tags },
+  { key: "budgets", label: "Anggaran", icon: Target },
 ];
 
 const formatRupiah = (amount: number) =>
@@ -65,20 +108,42 @@ function getGreetingPrefix(): string {
 
 function DashboardView() {
   const { user, signOut } = useAuth();
+  const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
+  const [focusSearchTrigger, setFocusSearchTrigger] = useState(0);
+
+  const [accounts, setAccounts] = useState<LocalAccount[]>([]);
+  const [categories, setCategories] = useState<LocalCategory[]>([]);
   const [transactions, setTransactions] = useState<DashboardTransaction[]>([]);
-  const [accountCount, setAccountCount] = useState(0);
   const [defaultAccountId, setDefaultAccountId] = useState<string | undefined>(
     undefined,
   );
-  const [openingBalanceTotal, setOpeningBalanceTotal] = useState(0);
+
   const [isLoadingData, setIsLoadingData] = useState(true);
   const [dataError, setDataError] = useState<string | null>(null);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [period, setPeriod] = useState("Bulan ini");
   const [syncLabel, setSyncLabel] = useState("Memuat");
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+
+  // Modals state
+  const [txModalOpen, setTxModalOpen] = useState(false);
+  const [editingTx, setEditingTx] = useState<DashboardTransaction | null>(null);
+
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [editingAccount, setEditingAccount] = useState<LocalAccount | null>(
+    null,
+  );
+
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<LocalCategory | null>(
+    null,
+  );
+  const [categoryDefaultKind, setCategoryDefaultKind] = useState<
+    "expense" | "income"
+  >("expense");
+
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const displayName = getUserDisplayName(user);
   const initials = getUserInitials(user);
@@ -96,10 +161,10 @@ function DashboardView() {
       try {
         const snapshot = await loadDashboardFinanceData();
         if (cancelled) return;
+        setAccounts(snapshot.accounts);
+        setCategories(snapshot.categories ?? []);
         setTransactions(snapshot.transactions);
-        setAccountCount(snapshot.accounts.length);
         setDefaultAccountId(snapshot.defaultAccountId);
-        setOpeningBalanceTotal(snapshot.openingBalanceTotal);
         setSyncLabel(snapshot.syncStateLabel);
       } catch (error) {
         if (cancelled) return;
@@ -124,6 +189,20 @@ function DashboardView() {
     };
   }, [user?.id, signOut]);
 
+  const { summaries: accountSummaries, totalBalance } = useMemo(
+    () => computeAccountSummaries(accounts, transactions),
+    [accounts, transactions],
+  );
+
+  const openingBalanceTotal = useMemo(
+    () =>
+      accounts.reduce(
+        (sum, account) => sum + Number(account.opening_balance || 0),
+        0,
+      ),
+    [accounts],
+  );
+
   const totals = useMemo(() => {
     const income = transactions
       .filter((item) => item.type === "income")
@@ -134,9 +213,9 @@ function DashboardView() {
     return {
       income,
       expense,
-      balance: openingBalanceTotal + income - expense,
+      balance: accounts.length > 0 ? totalBalance : openingBalanceTotal + income - expense,
     };
-  }, [openingBalanceTotal, transactions]);
+  }, [accounts.length, openingBalanceTotal, totalBalance, transactions]);
 
   const chartData = useMemo(() => {
     const byMonth = new Map<string, number>();
@@ -163,46 +242,266 @@ function DashboardView() {
     }));
   }, [openingBalanceTotal, transactions]);
 
-  async function addTransaction(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSubmitError(null);
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    const amount = Number(form.get("amount"));
-    const name = String(form.get("name") ?? "").trim();
-    if (!amount || !name) return;
+  const expenseByCategory = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; color: string; amount: number; count: number }
+    >();
+    for (const tx of transactions) {
+      if (tx.type !== "expense") continue;
+      const key = tx.categoryId ?? "uncategorized";
+      const existing = map.get(key) ?? {
+        name: tx.category,
+        color: tx.categoryColor ?? "#64748b",
+        amount: 0,
+        count: 0,
+      };
+      existing.amount += tx.amount;
+      existing.count += 1;
+      map.set(key, existing);
+    }
+    return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
+  }, [transactions]);
 
-    setIsSaving(true);
+  function openNewTransactionModal() {
+    setEditingTx(null);
+    setTxModalOpen(true);
+  }
+
+  function handleNavSelect(tab: DashboardTab) {
+    setActiveTab(tab);
+    setIsMenuOpen(false);
+  }
+
+  async function handleSaveTransaction(values: TransactionFormValues) {
+    const payload = {
+      name: values.name,
+      amount: values.amount,
+      kind: values.kind,
+      accountId: values.accountId,
+      categoryId: values.categoryId || null,
+      transactionDate: values.transactionDate,
+      notes: values.notes?.trim() ? values.notes.trim() : null,
+    };
+
     try {
-      const result = await addAuthenticatedTransaction({
-        name,
-        amount,
-        kind: form.get("type") === "income" ? "income" : "expense",
-        categoryLabel: String(form.get("category") ?? "Lainnya"),
-        accountId: defaultAccountId,
-      });
-
-      setTransactions((items) => [result.transaction, ...items]);
-      setDefaultAccountId(
-        (current) => current ?? result.transaction.accountId,
-      );
-      setAccountCount((current) => Math.max(1, current));
-      setSyncLabel(result.syncStateLabel);
-      setIsModalOpen(false);
-      formElement.reset();
+      if (editingTx) {
+        const result = await updateFinanceTransaction(editingTx.id, payload, {
+          accounts,
+          categories,
+        });
+        setTransactions((items) =>
+          items
+            .map((item) =>
+              item.id === editingTx.id ? result.transaction : item,
+            )
+            .sort((a, b) => b.date.localeCompare(a.date)),
+        );
+        setSyncLabel(result.syncStateLabel);
+      } else {
+        const result = await createFinanceTransaction(payload, {
+          accounts,
+          categories,
+        });
+        setTransactions((items) =>
+          [result.transaction, ...items].sort((a, b) =>
+            b.date.localeCompare(a.date),
+          ),
+        );
+        setDefaultAccountId(
+          (current) => current ?? result.transaction.accountId,
+        );
+        setSyncLabel(result.syncStateLabel);
+      }
     } catch (error) {
       if (error instanceof AuthRequiredError) {
-        setIsModalOpen(false);
+        setTxModalOpen(false);
         void signOut();
         return;
       }
-      setSubmitError(
-        error instanceof Error ? error.message : "Gagal menyimpan transaksi.",
-      );
-    } finally {
-      setIsSaving(false);
+      throw error;
     }
   }
+
+  async function handleSaveAccount(values: AccountFormValues) {
+    try {
+      if (editingAccount) {
+        const result = await updateFinanceAccount(editingAccount.id, values);
+        setAccounts((items) =>
+          items.map((item) =>
+            item.id === editingAccount.id ? result.account : item,
+          ),
+        );
+        setTransactions((items) =>
+          items.map((tx) =>
+            tx.accountId === editingAccount.id
+              ? { ...tx, accountName: result.account.name }
+              : tx,
+          ),
+        );
+        setSyncLabel(result.syncStateLabel);
+      } else {
+        const result = await createFinanceAccount(values);
+        setAccounts((items) => [...items, result.account]);
+        setDefaultAccountId((current) => current ?? result.account.id);
+        setSyncLabel(result.syncStateLabel);
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        setAccountModalOpen(false);
+        void signOut();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async function handleSaveCategory(values: CategoryFormValues) {
+    try {
+      if (editingCategory) {
+        const result = await updateFinanceCategory(editingCategory.id, values);
+        setCategories((items) =>
+          items
+            .map((item) =>
+              item.id === editingCategory.id ? result.category : item,
+            )
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        );
+        setTransactions((items) =>
+          items.map((tx) =>
+            tx.categoryId === editingCategory.id
+              ? {
+                  ...tx,
+                  category: result.category.name,
+                  categoryColor: result.category.color,
+                }
+              : tx,
+          ),
+        );
+        setSyncLabel(result.syncStateLabel);
+      } else {
+        const result = await createFinanceCategory(values);
+        setCategories((items) =>
+          [...items, result.category].sort((a, b) =>
+            a.name.localeCompare(b.name),
+          ),
+        );
+        setSyncLabel(result.syncStateLabel);
+      }
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        setCategoryModalOpen(false);
+        void signOut();
+        return;
+      }
+      throw error;
+    }
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+
+    try {
+      if (deleteTarget.kind === "transaction") {
+        const result = await deleteFinanceTransaction(deleteTarget.item.id);
+        setTransactions((items) =>
+          items.filter((item) => item.id !== deleteTarget.item.id),
+        );
+        setSyncLabel(result.syncStateLabel);
+      } else if (deleteTarget.kind === "account") {
+        const result = await deleteFinanceAccount(deleteTarget.item.id);
+        setAccounts((items) => {
+          const next = items.filter((item) => item.id !== deleteTarget.item.id);
+          if (defaultAccountId === deleteTarget.item.id) {
+            setDefaultAccountId(next[0]?.id);
+          }
+          return next;
+        });
+        setSyncLabel(result.syncStateLabel);
+      } else {
+        const result = await deleteFinanceCategory(deleteTarget.item.id);
+        setCategories((items) =>
+          items.filter((item) => item.id !== deleteTarget.item.id),
+        );
+        setTransactions((items) =>
+          items.map((tx) =>
+            tx.categoryId === deleteTarget.item.id
+              ? {
+                  ...tx,
+                  categoryId: null,
+                  category: "Tanpa kategori",
+                  categoryColor: null,
+                }
+              : tx,
+          ),
+        );
+        setSyncLabel(result.syncStateLabel);
+      }
+      setDeleteTarget(null);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        setDeleteTarget(null);
+        void signOut();
+        return;
+      }
+      setDeleteError(
+        error instanceof Error ? error.message : "Gagal menghapus data.",
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  }
+
+  const pageMeta: Record<DashboardTab, { overline: string; title: string }> = {
+    overview: {
+      overline: "Ringkasan keuangan",
+      title: `${getGreetingPrefix()}, ${displayName}`,
+    },
+    transactions: {
+      overline: "Aktivitas & pencarian",
+      title: "Transaksi",
+    },
+    accounts: {
+      overline: "Manajemen rekening",
+      title: "Dompet",
+    },
+    categories: {
+      overline: "Pengelompokan arus kas",
+      title: "Kategori",
+    },
+    budgets: {
+      overline: "Distribusi pengeluaran",
+      title: "Anggaran",
+    },
+  };
+
+  const deleteDialogContent = (() => {
+    if (!deleteTarget) return null;
+    if (deleteTarget.kind === "transaction") {
+      return {
+        title: "Hapus transaksi?",
+        description: `Transaksi "${deleteTarget.item.name}" sebesar ${formatRupiah(deleteTarget.item.amount)} akan dihapus dari daftar aktif Anda.`,
+        warning: undefined,
+      };
+    }
+    if (deleteTarget.kind === "account") {
+      return {
+        title: "Hapus dompet?",
+        description: `Dompet "${deleteTarget.item.name}" akan dihapus dari daftar dompet aktif Anda.`,
+        warning:
+          deleteTarget.item.transactionCount > 0
+            ? `Dompet ini masih memiliki ${deleteTarget.item.transactionCount} transaksi aktif. Pindahkan atau hapus transaksi terkait terlebih dahulu.`
+            : undefined,
+      };
+    }
+    return {
+      title: "Hapus kategori?",
+      description: `Kategori "${deleteTarget.item.name}" akan dihapus. Transaksi lama yang memakai kategori ini akan berubah menjadi "Tanpa kategori".`,
+      warning: undefined,
+    };
+  })();
 
   return (
     <div className="app-shell">
@@ -216,11 +515,15 @@ function DashboardView() {
         </div>
 
         <nav className="primary-nav" aria-label="Navigasi utama">
-          {navItems.map(({ label, icon: Icon, active }) => (
+          {navItems.map(({ key, label, icon: Icon }) => (
             <button
-              className={active ? "nav-item nav-item--active" : "nav-item"}
-              key={label}
+              className={
+                activeTab === key ? "nav-item nav-item--active" : "nav-item"
+              }
+              key={key}
               type="button"
+              aria-current={activeTab === key ? "page" : undefined}
+              onClick={() => handleNavSelect(key)}
             >
               <Icon size={19} strokeWidth={1.8} />
               <span>{label}</span>
@@ -273,13 +576,19 @@ function DashboardView() {
             <Menu size={20} />
           </button>
           <div className="topbar-title-wrap">
-            <p className="overline">Ringkasan keuangan</p>
-            <h1>
-              {getGreetingPrefix()}, {displayName}
-            </h1>
+            <p className="overline">{pageMeta[activeTab].overline}</p>
+            <h1>{pageMeta[activeTab].title}</h1>
           </div>
           <div className="topbar-actions">
-            <button className="icon-button" aria-label="Cari" type="button">
+            <button
+              className="icon-button"
+              aria-label="Cari"
+              type="button"
+              onClick={() => {
+                setActiveTab("transactions");
+                setFocusSearchTrigger((count) => count + 1);
+              }}
+            >
               <Search size={19} />
             </button>
             <button className="icon-button" aria-label="Bantuan" type="button">
@@ -288,10 +597,7 @@ function DashboardView() {
             <button
               className="add-button"
               type="button"
-              onClick={() => {
-                setSubmitError(null);
-                setIsModalOpen(true);
-              }}
+              onClick={openNewTransactionModal}
             >
               <Plus size={18} />
               <span>Tambah transaksi</span>
@@ -301,287 +607,419 @@ function DashboardView() {
 
         <section className="dashboard">
           {dataError && (
-            <div className="auth-alert auth-alert--error dashboard-alert" role="alert">
+            <div
+              className="auth-alert auth-alert--error dashboard-alert"
+              role="alert"
+            >
               <span>{dataError}</span>
             </div>
           )}
 
-          <div className="summary-grid">
-            <article className="balance-card">
-              <div className="balance-heading">
-                <span>Saldo tersedia</span>
-                <span className="sync-state">
-                  <i /> {syncLabel}
-                </span>
-              </div>
-              <strong className="balance-value">
-                {formatRupiah(totals.balance)}
-              </strong>
-              <div className="balance-footer">
-                <span>Dari {accountCount} rekening</span>
-                <button type="button">
-                  Lihat rekening <ArrowUpRight size={14} />
-                </button>
-              </div>
-            </article>
-
-            <article className="metric-card">
-              <span className="metric-icon metric-icon--income">
-                <ArrowDownLeft size={18} />
-              </span>
-              <div>
-                <p>Pemasukan</p>
-                <strong>{formatRupiah(totals.income)}</strong>
-              </div>
-            </article>
-
-            <article className="metric-card">
-              <span className="metric-icon metric-icon--expense">
-                <ArrowUpRight size={18} />
-              </span>
-              <div>
-                <p>Pengeluaran</p>
-                <strong>{formatRupiah(totals.expense)}</strong>
-              </div>
-            </article>
-          </div>
-
-          <div className="content-grid">
-            <article className="panel cashflow-panel">
-              <div className="panel-heading">
-                <div>
-                  <p className="overline">Arus kas</p>
-                  <h2>Pergerakan saldo</h2>
-                </div>
-                <button
-                  className="period-button"
-                  type="button"
-                  onClick={() =>
-                    setPeriod(period === "Bulan ini" ? "12 bulan" : "Bulan ini")
-                  }
-                >
-                  {period} <ChevronDown size={15} />
-                </button>
-              </div>
-              <div
-                className="chart-wrap"
-                role="img"
-                aria-label="Grafik pergerakan saldo akun"
-              >
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart
-                    data={chartData}
-                    margin={{ top: 12, right: 4, bottom: 0, left: -18 }}
-                  >
-                    <defs>
-                      <linearGradient
-                        id="balanceFill"
-                        x1="0"
-                        y1="0"
-                        x2="0"
-                        y2="1"
-                      >
-                        <stop
-                          offset="0%"
-                          stopColor="#3158d4"
-                          stopOpacity={0.18}
-                        />
-                        <stop
-                          offset="100%"
-                          stopColor="#3158d4"
-                          stopOpacity={0}
-                        />
-                      </linearGradient>
-                    </defs>
-                    <XAxis
-                      dataKey="month"
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: "#8a9099", fontSize: 12 }}
-                    />
-                    <YAxis
-                      axisLine={false}
-                      tickLine={false}
-                      tick={{ fill: "#8a9099", fontSize: 12 }}
-                      tickFormatter={(value) => `${value}jt`}
-                    />
-                    <Tooltip
-                      formatter={(value) => [`Rp ${value} juta`, "Saldo"]}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="balance"
-                      stroke="#3158d4"
-                      strokeWidth={2.5}
-                      fill="url(#balanceFill)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            </article>
-
-            <article className="panel budget-panel">
-              <div className="panel-heading">
-                <div>
-                  <p className="overline">Anggaran</p>
-                  <h2>Ringkasan belanja</h2>
-                </div>
-              </div>
-              <div className="budget-amount">
-                <strong>{formatRupiah(totals.expense)}</strong>
-                <span>Total pengeluaran tercatat</span>
-              </div>
-              <div className="budget-foot">
-                <span>
-                  <i className="legend-dot" /> Akun aktif: {accountCount}
-                </span>
-                <strong>{transactions.length} transaksi</strong>
-              </div>
-            </article>
-          </div>
-
-          <article className="panel transactions-panel">
-            <div className="panel-heading">
-              <div>
-                <p className="overline">Aktivitas terbaru</p>
-                <h2>Transaksi</h2>
-              </div>
-              <button className="text-button" type="button">
-                Lihat semua <ArrowUpRight size={14} />
-              </button>
-            </div>
-            <div className="transaction-list">
-              {isLoadingData ? (
-                <div className="empty-state" aria-busy="true">
-                  <LoaderCircle size={18} className="spin" aria-hidden="true" />
-                  <span>Memuat transaksi Anda...</span>
-                </div>
-              ) : transactions.length === 0 ? (
-                <div className="empty-state">
-                  <p>
-                    Belum ada transaksi tercatat. Tambahkan transaksi pertama
-                    Anda untuk mulai memantau arus kas.
-                  </p>
-                </div>
-              ) : (
-                transactions.slice(0, 5).map((item) => (
-                  <div className="transaction-row" key={item.id}>
-                    <span
-                      className={`transaction-icon transaction-icon--${item.type}`}
-                    >
-                      {item.icon}
+          {activeTab === "overview" && (
+            <>
+              <div className="summary-grid">
+                <article className="balance-card">
+                  <div className="balance-heading">
+                    <span>Saldo tersedia</span>
+                    <span className="sync-state">
+                      <i /> {syncLabel}
                     </span>
-                    <div className="transaction-name">
-                      <strong>{item.name}</strong>
-                      <span>{item.category}</span>
+                  </div>
+                  <strong className="balance-value">
+                    {formatRupiah(totals.balance)}
+                  </strong>
+                  <div className="balance-footer">
+                    <span>Dari {accounts.length} rekening</span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab("accounts")}
+                    >
+                      Lihat rekening <ArrowUpRight size={14} />
+                    </button>
+                  </div>
+                </article>
+
+                <article className="metric-card">
+                  <span className="metric-icon metric-icon--income">
+                    <ArrowDownLeft size={18} />
+                  </span>
+                  <div>
+                    <p>Pemasukan</p>
+                    <strong>{formatRupiah(totals.income)}</strong>
+                  </div>
+                </article>
+
+                <article className="metric-card">
+                  <span className="metric-icon metric-icon--expense">
+                    <ArrowUpRight size={18} />
+                  </span>
+                  <div>
+                    <p>Pengeluaran</p>
+                    <strong>{formatRupiah(totals.expense)}</strong>
+                  </div>
+                </article>
+              </div>
+
+              <div className="content-grid">
+                <article className="panel cashflow-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <p className="overline">Arus kas</p>
+                      <h2>Pergerakan saldo</h2>
                     </div>
-                    <span className="transaction-date">{item.date}</span>
-                    <strong
-                      className={
-                        item.type === "income"
-                          ? "amount amount--income"
-                          : "amount"
+                    <button
+                      className="period-button"
+                      type="button"
+                      onClick={() =>
+                        setPeriod(
+                          period === "Bulan ini" ? "12 bulan" : "Bulan ini",
+                        )
                       }
                     >
-                      {item.type === "income" ? "+" : "-"}
-                      {formatRupiah(item.amount)}
-                    </strong>
+                      {period} <ChevronDown size={15} />
+                    </button>
                   </div>
-                ))
+                  <div
+                    className="chart-wrap"
+                    role="img"
+                    aria-label="Grafik pergerakan saldo akun"
+                  >
+                    <ResponsiveContainer width="100%" height="100%">
+                      <AreaChart
+                        data={chartData}
+                        margin={{ top: 12, right: 4, bottom: 0, left: -18 }}
+                      >
+                        <defs>
+                          <linearGradient
+                            id="balanceFill"
+                            x1="0"
+                            y1="0"
+                            x2="0"
+                            y2="1"
+                          >
+                            <stop
+                              offset="0%"
+                              stopColor="#3158d4"
+                              stopOpacity={0.18}
+                            />
+                            <stop
+                              offset="100%"
+                              stopColor="#3158d4"
+                              stopOpacity={0}
+                            />
+                          </linearGradient>
+                        </defs>
+                        <XAxis
+                          dataKey="month"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#8a9099", fontSize: 12 }}
+                        />
+                        <YAxis
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: "#8a9099", fontSize: 12 }}
+                          tickFormatter={(value) => `${value}jt`}
+                        />
+                        <Tooltip
+                          formatter={(value) => [`Rp ${value} juta`, "Saldo"]}
+                        />
+                        <Area
+                          type="monotone"
+                          dataKey="balance"
+                          stroke="#3158d4"
+                          strokeWidth={2.5}
+                          fill="url(#balanceFill)"
+                        />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </article>
+
+                <article className="panel budget-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <p className="overline">Anggaran</p>
+                      <h2>Ringkasan belanja</h2>
+                    </div>
+                  </div>
+                  <div className="budget-amount">
+                    <strong>{formatRupiah(totals.expense)}</strong>
+                    <span>Total pengeluaran tercatat</span>
+                  </div>
+                  <div className="budget-foot">
+                    <span>
+                      <i className="legend-dot" /> Akun aktif: {accounts.length}
+                    </span>
+                    <strong>{transactions.length} transaksi</strong>
+                  </div>
+                </article>
+              </div>
+
+              <article className="panel transactions-panel">
+                <div className="panel-heading">
+                  <div>
+                    <p className="overline">Aktivitas terbaru</p>
+                    <h2>Transaksi</h2>
+                  </div>
+                  <button
+                    className="text-button"
+                    type="button"
+                    onClick={() => setActiveTab("transactions")}
+                  >
+                    Lihat semua <ArrowUpRight size={14} />
+                  </button>
+                </div>
+                <div className="transaction-list">
+                  {isLoadingData ? (
+                    <div className="empty-state" aria-busy="true">
+                      <LoaderCircle
+                        size={18}
+                        className="spin"
+                        aria-hidden="true"
+                      />
+                      <span>Memuat transaksi Anda...</span>
+                    </div>
+                  ) : transactions.length === 0 ? (
+                    <div className="empty-state">
+                      <p>
+                        Belum ada transaksi tercatat. Tambahkan transaksi
+                        pertama Anda untuk mulai memantau arus kas.
+                      </p>
+                    </div>
+                  ) : (
+                    transactions.slice(0, 5).map((item) => (
+                      <div
+                        className="transaction-row transaction-row--actions"
+                        key={item.id}
+                      >
+                        <span
+                          className={`transaction-icon transaction-icon--${item.type}`}
+                          style={
+                            item.categoryColor
+                              ? {
+                                  backgroundColor: `${item.categoryColor}20`,
+                                  color: item.categoryColor,
+                                }
+                              : undefined
+                          }
+                        >
+                          {item.icon}
+                        </span>
+                        <div className="transaction-name">
+                          <strong>{item.name}</strong>
+                          <span>
+                            {item.category} · {item.accountName}
+                          </span>
+                        </div>
+                        <span className="transaction-date">{item.date}</span>
+                        <strong
+                          className={
+                            item.type === "income"
+                              ? "amount amount--income"
+                              : "amount"
+                          }
+                        >
+                          {item.type === "income" ? "+" : "-"}
+                          {formatRupiah(item.amount)}
+                        </strong>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="row-action-btn"
+                            aria-label={`Ubah transaksi ${item.name}`}
+                            onClick={() => {
+                              setEditingTx(item);
+                              setTxModalOpen(true);
+                            }}
+                          >
+                            <Pencil size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="row-action-btn row-action-btn--danger"
+                            aria-label={`Hapus transaksi ${item.name}`}
+                            onClick={() => {
+                              setDeleteError(null);
+                              setDeleteTarget({ kind: "transaction", item });
+                            }}
+                          >
+                            <Trash2 size={15} />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </article>
+            </>
+          )}
+
+          {activeTab === "transactions" && (
+            <TransactionsView
+              transactions={transactions}
+              accounts={accounts}
+              categories={categories}
+              isLoading={isLoadingData}
+              focusSearchTrigger={focusSearchTrigger}
+              formatRupiah={formatRupiah}
+              onAdd={openNewTransactionModal}
+              onEdit={(tx) => {
+                setEditingTx(tx);
+                setTxModalOpen(true);
+              }}
+              onDelete={(tx) => {
+                setDeleteError(null);
+                setDeleteTarget({ kind: "transaction", item: tx });
+              }}
+            />
+          )}
+
+          {activeTab === "accounts" && (
+            <AccountsView
+              summaries={accountSummaries}
+              totalBalance={totalBalance}
+              isLoading={isLoadingData}
+              formatRupiah={formatRupiah}
+              onAdd={() => {
+                setEditingAccount(null);
+                setAccountModalOpen(true);
+              }}
+              onEdit={(account) => {
+                setEditingAccount(account);
+                setAccountModalOpen(true);
+              }}
+              onDelete={(account) => {
+                setDeleteError(null);
+                setDeleteTarget({ kind: "account", item: account });
+              }}
+            />
+          )}
+
+          {activeTab === "categories" && (
+            <CategoriesView
+              categories={categories}
+              transactions={transactions}
+              isLoading={isLoadingData}
+              formatRupiah={formatRupiah}
+              onAdd={(defaultKind) => {
+                setEditingCategory(null);
+                setCategoryDefaultKind(defaultKind);
+                setCategoryModalOpen(true);
+              }}
+              onEdit={(category) => {
+                setEditingCategory(category);
+                setCategoryModalOpen(true);
+              }}
+              onDelete={(category) => {
+                setDeleteError(null);
+                setDeleteTarget({ kind: "category", item: category });
+              }}
+            />
+          )}
+
+          {activeTab === "budgets" && (
+            <article className="panel budgets-preview-panel">
+              <div className="panel-heading">
+                <div>
+                  <p className="overline">Ringkasan per kategori</p>
+                  <h2>Pengeluaran tercatat</h2>
+                </div>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setActiveTab("categories")}
+                >
+                  Kelola kategori <ArrowUpRight size={14} />
+                </button>
+              </div>
+              <p className="budgets-note">
+                Pengaturan batas anggaran bulanan per kategori akan tersedia
+                pada tahap berikutnya. Berikut distribusi pengeluaran dari data
+                transaksi aktif Anda saat ini.
+              </p>
+              {expenseByCategory.length === 0 ? (
+                <div className="empty-state">
+                  <p>Belum ada pengeluaran tercatat untuk dirangkum.</p>
+                </div>
+              ) : (
+                <div className="budget-breakdown-list">
+                  {expenseByCategory.map((item) => {
+                    const share =
+                      totals.expense > 0
+                        ? Math.round((item.amount / totals.expense) * 100)
+                        : 0;
+                    return (
+                      <div className="budget-breakdown-row" key={item.name}>
+                        <div className="budget-breakdown-head">
+                          <span className="budget-breakdown-label">
+                            <i
+                              className="category-dot category-dot--sm"
+                              style={{ backgroundColor: item.color }}
+                            />
+                            <strong>{item.name}</strong>
+                            <small>{item.count} transaksi</small>
+                          </span>
+                          <strong>
+                            {formatRupiah(item.amount)} ({share}%)
+                          </strong>
+                        </div>
+                        <div className="progress-track">
+                          <span
+                            style={{
+                              width: `${share}%`,
+                              backgroundColor: item.color,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-            </div>
-          </article>
+            </article>
+          )}
         </section>
       </main>
 
-      {isModalOpen && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setIsModalOpen(false);
-          }}
-        >
-          <div
-            className="modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="modal-title"
-          >
-            <div className="modal-heading">
-              <div>
-                <p className="overline">Catatan baru</p>
-                <h2 id="modal-title">Tambah transaksi</h2>
-              </div>
-              <button
-                className="icon-button"
-                aria-label="Tutup"
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <form onSubmit={(event) => void addTransaction(event)}>
-              {submitError && (
-                <div className="auth-alert auth-alert--error" role="alert">
-                  <span>{submitError}</span>
-                </div>
-              )}
-              <fieldset className="type-picker">
-                <label>
-                  <input
-                    type="radio"
-                    name="type"
-                    value="expense"
-                    defaultChecked
-                  />
-                  <span>Pengeluaran</span>
-                </label>
-                <label>
-                  <input type="radio" name="type" value="income" />
-                  <span>Pemasukan</span>
-                </label>
-              </fieldset>
-              <label className="form-field">
-                <span>Nama transaksi</span>
-                <input
-                  name="name"
-                  placeholder="Contoh: Belanja mingguan"
-                  required
-                />
-              </label>
-              <label className="form-field">
-                <span>Jumlah</span>
-                <input
-                  name="amount"
-                  type="number"
-                  min="1"
-                  placeholder="0"
-                  required
-                />
-              </label>
-              <label className="form-field">
-                <span>Kategori</span>
-                <select name="category" defaultValue="Belanja">
-                  <option>Belanja</option>
-                  <option>Makan & minum</option>
-                  <option>Transportasi</option>
-                  <option>Pendapatan</option>
-                  <option>Tagihan</option>
-                </select>
-              </label>
-              <button
-                className="submit-button"
-                type="submit"
-                disabled={isSaving}
-              >
-                {isSaving ? "Menyimpan..." : "Simpan transaksi"}
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+      <TransactionModal
+        isOpen={txModalOpen}
+        editingTransaction={editingTx}
+        accounts={accounts}
+        categories={categories}
+        defaultAccountId={defaultAccountId}
+        onClose={() => setTxModalOpen(false)}
+        onSubmit={handleSaveTransaction}
+      />
+
+      <AccountModal
+        isOpen={accountModalOpen}
+        editingAccount={editingAccount}
+        onClose={() => setAccountModalOpen(false)}
+        onSubmit={handleSaveAccount}
+      />
+
+      <CategoryModal
+        isOpen={categoryModalOpen}
+        editingCategory={editingCategory}
+        defaultKind={categoryDefaultKind}
+        onClose={() => setCategoryModalOpen(false)}
+        onSubmit={handleSaveCategory}
+      />
+
+      <ConfirmDeleteDialog
+        isOpen={Boolean(deleteTarget)}
+        title={deleteDialogContent?.title ?? ""}
+        description={deleteDialogContent?.description ?? ""}
+        warning={deleteDialogContent?.warning}
+        isDeleting={isDeleting}
+        error={deleteError}
+        onCancel={() => {
+          setDeleteError(null);
+          setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

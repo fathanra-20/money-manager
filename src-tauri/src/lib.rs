@@ -8,6 +8,15 @@ use std::sync::Mutex;
 use tauri::Manager;
 use uuid::Uuid;
 
+const STARTER_CATEGORIES: &[(&str, &str, &str)] = &[
+    ("Makan & Minum", "expense", "#d8684c"),
+    ("Transportasi", "expense", "#3158d4"),
+    ("Belanja", "expense", "#d97706"),
+    ("Tagihan & Utilitas", "expense", "#64748b"),
+    ("Gaji", "income", "#2f8e69"),
+    ("Bonus & Lainnya", "income", "#0891b2"),
+];
+
 pub struct LocalDatabase {
     connection: Mutex<Connection>,
 }
@@ -196,20 +205,14 @@ impl LocalDatabase {
             .map_err(|error| error.to_string())?;
 
         let payload = serde_json::to_string(&account).map_err(|error| error.to_string())?;
-        connection
-            .execute(
-                "insert into sync_outbox (
-                    id, user_id, entity_type, entity_id, operation, payload, attempts, last_error, created_at
-                 ) values (?1, ?2, 'account', ?3, 'upsert', ?4, 0, null, ?5)",
-                params![
-                    Uuid::new_v4().to_string(),
-                    canonical_user_id,
-                    account.id,
-                    payload,
-                    now
-                ],
-            )
-            .map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "account",
+            &account.id,
+            &payload,
+            &now,
+        )?;
 
         Ok(account)
     }
@@ -231,6 +234,242 @@ impl LocalDatabase {
             .map_err(|error| error.to_string())?;
         rows.collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())
+    }
+
+    pub fn create_account_for_user(
+        &self,
+        user_id: &str,
+        input: UpsertAccountInput,
+    ) -> Result<Account, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let name = validate_non_empty(&input.name, "Nama dompet")?;
+        let account_type = validate_account_type(&input.account_type)?;
+        let currency = input
+            .currency
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("IDR")
+            .to_uppercase();
+
+        if input.opening_balance < 0 {
+            return Err("Saldo awal tidak boleh negatif.".to_string());
+        }
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let account = Account {
+            id: Uuid::new_v4().to_string(),
+            user_id: canonical_user_id.clone(),
+            name,
+            account_type,
+            opening_balance: input.opening_balance,
+            currency,
+            sync_version: 1,
+            deleted_at: None,
+            created_at: now_dt,
+            updated_at: now_dt,
+        };
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "insert into accounts (
+                    id, user_id, name, type, opening_balance, currency, sync_version,
+                    deleted_at, created_at, updated_at
+                 ) values (?1, ?2, ?3, ?4, ?5, ?6, 1, null, ?7, ?7)",
+                params![
+                    account.id,
+                    account.user_id,
+                    account.name,
+                    account.account_type,
+                    account.opening_balance,
+                    account.currency,
+                    now,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&account).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "account",
+            &account.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(account)
+    }
+
+    pub fn update_account_for_user(
+        &self,
+        user_id: &str,
+        account_id: &str,
+        input: UpsertAccountInput,
+    ) -> Result<Account, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_account_id = validate_entity_uuid(account_id, "account_id")?;
+        let name = validate_non_empty(&input.name, "Nama dompet")?;
+        let account_type = validate_account_type(&input.account_type)?;
+        if input.opening_balance < 0 {
+            return Err("Saldo awal tidak boleh negatif.".to_string());
+        }
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let existing = connection
+            .query_row(
+                "select id, user_id, name, type, opening_balance, currency, sync_version,
+                        deleted_at, created_at, updated_at
+                 from accounts
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_account_id, canonical_user_id],
+                row_to_account,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Dompet tidak ditemukan.".to_string())?;
+
+        let currency = input
+            .currency
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_uppercase())
+            .unwrap_or(existing.currency.clone());
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let updated = Account {
+            id: existing.id,
+            user_id: existing.user_id,
+            name,
+            account_type,
+            opening_balance: input.opening_balance,
+            currency,
+            sync_version: existing.sync_version + 1,
+            deleted_at: None,
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update accounts
+                 set name = ?1, type = ?2, opening_balance = ?3, currency = ?4,
+                     sync_version = ?5, updated_at = ?6
+                 where id = ?7 and user_id = ?8",
+                params![
+                    updated.name,
+                    updated.account_type,
+                    updated.opening_balance,
+                    updated.currency,
+                    updated.sync_version,
+                    now,
+                    updated.id,
+                    canonical_user_id,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&updated).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "account",
+            &updated.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(updated)
+    }
+
+    pub fn delete_account_for_user(&self, user_id: &str, account_id: &str) -> Result<(), String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_account_id = validate_entity_uuid(account_id, "account_id")?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+
+        let existing = connection
+            .query_row(
+                "select id, user_id, name, type, opening_balance, currency, sync_version,
+                        deleted_at, created_at, updated_at
+                 from accounts
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_account_id, canonical_user_id],
+                row_to_account,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Dompet tidak ditemukan.".to_string())?;
+
+        let active_accounts: i64 = connection
+            .query_row(
+                "select count(*) from accounts where user_id = ?1 and deleted_at is null",
+                params![canonical_user_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if active_accounts <= 1 {
+            return Err("Minimal satu dompet aktif harus tetap tersedia.".to_string());
+        }
+
+        let linked_transactions: i64 = connection
+            .query_row(
+                "select count(*) from transactions
+                 where user_id = ?1 and account_id = ?2 and deleted_at is null",
+                params![canonical_user_id, canonical_account_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if linked_transactions > 0 {
+            return Err(
+                "Dompet masih memiliki transaksi aktif. Pindahkan atau hapus transaksi terkait terlebih dahulu."
+                    .to_string(),
+            );
+        }
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let deleted = Account {
+            id: existing.id,
+            user_id: existing.user_id,
+            name: existing.name,
+            account_type: existing.account_type,
+            opening_balance: existing.opening_balance,
+            currency: existing.currency,
+            sync_version: existing.sync_version + 1,
+            deleted_at: Some(now.clone()),
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update accounts
+                 set deleted_at = ?1, sync_version = ?2, updated_at = ?1
+                 where id = ?3 and user_id = ?4",
+                params![
+                    now,
+                    deleted.sync_version,
+                    deleted.id,
+                    canonical_user_id
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&deleted).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "account",
+            &deleted.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(())
     }
 
     pub fn upsert_remote_accounts_for_user(
@@ -300,6 +539,393 @@ impl LocalDatabase {
                         remote.account_type,
                         remote.opening_balance,
                         remote.currency,
+                        remote.sync_version,
+                        remote.deleted_at,
+                        remote.created_at,
+                        remote.updated_at,
+                    ],
+                )
+                .map_err(|error| error.to_string())?;
+            applied += 1;
+        }
+
+        Ok(applied)
+    }
+
+    pub fn ensure_default_categories_for_user(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<Category>, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        {
+            let connection = self.connection.lock().map_err(|error| error.to_string())?;
+            // Include soft-deleted rows so intentionally deleted starter categories are never re-seeded.
+            let total_rows: i64 = connection
+                .query_row(
+                    "select count(*) from categories where user_id = ?1",
+                    params![canonical_user_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+
+            if total_rows == 0 {
+                let now_dt = Utc::now();
+                let now = now_dt.to_rfc3339();
+                for &(name, kind, color) in STARTER_CATEGORIES {
+                    let category = Category {
+                        id: Uuid::new_v4().to_string(),
+                        user_id: canonical_user_id.clone(),
+                        name: name.to_string(),
+                        kind: kind.to_string(),
+                        color: Some(color.to_string()),
+                        icon: None,
+                        sync_version: 1,
+                        deleted_at: None,
+                        created_at: now_dt,
+                        updated_at: now_dt,
+                    };
+
+                    connection
+                        .execute(
+                            "insert into categories (
+                                id, user_id, name, kind, color, icon, sync_version,
+                                deleted_at, created_at, updated_at
+                             ) values (?1, ?2, ?3, ?4, ?5, ?6, 1, null, ?7, ?7)",
+                            params![
+                                category.id,
+                                category.user_id,
+                                category.name,
+                                category.kind,
+                                category.color,
+                                category.icon,
+                                now,
+                            ],
+                        )
+                        .map_err(|error| error.to_string())?;
+
+                    let payload =
+                        serde_json::to_string(&category).map_err(|error| error.to_string())?;
+                    enqueue_sync_upsert(
+                        &connection,
+                        &canonical_user_id,
+                        "category",
+                        &category.id,
+                        &payload,
+                        &now,
+                    )?;
+                }
+            }
+        }
+
+        self.list_categories_for_user(&canonical_user_id)
+    }
+
+    pub fn list_categories_for_user(&self, user_id: &str) -> Result<Vec<Category>, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let mut statement = connection
+            .prepare(
+                "select id, user_id, name, kind, color, icon, sync_version,
+                        deleted_at, created_at, updated_at
+                 from categories
+                 where user_id = ?1 and deleted_at is null
+                 order by kind asc, name asc",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![canonical_user_id], row_to_category)
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn create_category_for_user(
+        &self,
+        user_id: &str,
+        input: UpsertCategoryInput,
+    ) -> Result<Category, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let name = validate_non_empty(&input.name, "Nama kategori")?;
+        let kind = validate_category_kind(&input.kind)?;
+        let color = input
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or_else(|| Some("#3158d4".to_string()));
+        let icon = input
+            .icon
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let category = Category {
+            id: Uuid::new_v4().to_string(),
+            user_id: canonical_user_id.clone(),
+            name,
+            kind,
+            color,
+            icon,
+            sync_version: 1,
+            deleted_at: None,
+            created_at: now_dt,
+            updated_at: now_dt,
+        };
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "insert into categories (
+                    id, user_id, name, kind, color, icon, sync_version,
+                    deleted_at, created_at, updated_at
+                 ) values (?1, ?2, ?3, ?4, ?5, ?6, 1, null, ?7, ?7)",
+                params![
+                    category.id,
+                    category.user_id,
+                    category.name,
+                    category.kind,
+                    category.color,
+                    category.icon,
+                    now,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&category).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "category",
+            &category.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(category)
+    }
+
+    pub fn update_category_for_user(
+        &self,
+        user_id: &str,
+        category_id: &str,
+        input: UpsertCategoryInput,
+    ) -> Result<Category, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_category_id = validate_entity_uuid(category_id, "category_id")?;
+        let name = validate_non_empty(&input.name, "Nama kategori")?;
+        let kind = validate_category_kind(&input.kind)?;
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let existing = connection
+            .query_row(
+                "select id, user_id, name, kind, color, icon, sync_version,
+                        deleted_at, created_at, updated_at
+                 from categories
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_category_id, canonical_user_id],
+                row_to_category,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Kategori tidak ditemukan.".to_string())?;
+
+        let color = input
+            .color
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or(existing.color);
+        let icon = input
+            .icon
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .or(existing.icon);
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let updated = Category {
+            id: existing.id,
+            user_id: existing.user_id,
+            name,
+            kind,
+            color,
+            icon,
+            sync_version: existing.sync_version + 1,
+            deleted_at: None,
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update categories
+                 set name = ?1, kind = ?2, color = ?3, icon = ?4,
+                     sync_version = ?5, updated_at = ?6
+                 where id = ?7 and user_id = ?8",
+                params![
+                    updated.name,
+                    updated.kind,
+                    updated.color,
+                    updated.icon,
+                    updated.sync_version,
+                    now,
+                    updated.id,
+                    canonical_user_id,
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&updated).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "category",
+            &updated.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(updated)
+    }
+
+    pub fn delete_category_for_user(
+        &self,
+        user_id: &str,
+        category_id: &str,
+    ) -> Result<(), String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_category_id = validate_entity_uuid(category_id, "category_id")?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+
+        let existing = connection
+            .query_row(
+                "select id, user_id, name, kind, color, icon, sync_version,
+                        deleted_at, created_at, updated_at
+                 from categories
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_category_id, canonical_user_id],
+                row_to_category,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Kategori tidak ditemukan.".to_string())?;
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let deleted = Category {
+            id: existing.id,
+            user_id: existing.user_id,
+            name: existing.name,
+            kind: existing.kind,
+            color: existing.color,
+            icon: existing.icon,
+            sync_version: existing.sync_version + 1,
+            deleted_at: Some(now.clone()),
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update categories
+                 set deleted_at = ?1, sync_version = ?2, updated_at = ?1
+                 where id = ?3 and user_id = ?4",
+                params![
+                    now,
+                    deleted.sync_version,
+                    deleted.id,
+                    canonical_user_id
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&deleted).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "category",
+            &deleted.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(())
+    }
+
+    pub fn upsert_remote_categories_for_user(
+        &self,
+        user_id: &str,
+        categories: Vec<RemoteCategoryPayload>,
+    ) -> Result<usize, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let mut applied = 0usize;
+
+        for remote in categories {
+            let Ok(remote_user_id) = validate_user_id(&remote.user_id) else {
+                continue;
+            };
+            if remote_user_id != canonical_user_id {
+                continue;
+            }
+            let Ok(category_id) = validate_entity_uuid(&remote.id, "category_id") else {
+                continue;
+            };
+
+            let local_meta = connection
+                .query_row(
+                    "select sync_version, updated_at from categories where id = ?1",
+                    params![category_id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+                )
+                .optional()
+                .map_err(|error| error.to_string())?;
+
+            let should_apply = match local_meta {
+                None => true,
+                Some((local_version, local_updated_at)) => {
+                    choose_sync_winner(
+                        local_version,
+                        &local_updated_at,
+                        remote.sync_version,
+                        &remote.updated_at,
+                    ) == "remote"
+                }
+            };
+
+            if !should_apply {
+                continue;
+            }
+
+            connection
+                .execute(
+                    "insert into categories (
+                        id, user_id, name, kind, color, icon, sync_version,
+                        deleted_at, created_at, updated_at
+                     ) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+                     on conflict(id) do update set
+                        user_id = excluded.user_id,
+                        name = excluded.name,
+                        kind = excluded.kind,
+                        color = excluded.color,
+                        icon = excluded.icon,
+                        sync_version = excluded.sync_version,
+                        deleted_at = excluded.deleted_at,
+                        updated_at = excluded.updated_at",
+                    params![
+                        category_id,
+                        canonical_user_id,
+                        remote.name,
+                        remote.kind,
+                        remote.color,
+                        remote.icon,
                         remote.sync_version,
                         remote.deleted_at,
                         remote.created_at,
@@ -420,6 +1046,11 @@ impl LocalDatabase {
             Some(raw) if !raw.trim().is_empty() => Some(validate_entity_uuid(raw, "category_id")?),
             _ => None,
         };
+        let name = validate_non_empty(&input.name, "Nama transaksi")?;
+        let kind = validate_transaction_kind(&input.kind)?;
+        if input.amount <= 0 {
+            return Err("Jumlah transaksi harus lebih dari 0.".to_string());
+        }
 
         let connection = self.connection.lock().map_err(|error| error.to_string())?;
         let account_exists: i64 = connection
@@ -435,6 +1066,20 @@ impl LocalDatabase {
             return Err("Rekening tidak ditemukan untuk pengguna aktif".to_string());
         }
 
+        if let Some(ref cat_id) = category_id {
+            let category_exists: i64 = connection
+                .query_row(
+                    "select count(*) from categories
+                     where id = ?1 and user_id = ?2 and deleted_at is null",
+                    params![cat_id, canonical_user_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if category_exists == 0 {
+                return Err("Kategori tidak ditemukan untuk pengguna aktif".to_string());
+            }
+        }
+
         let now_dt = Utc::now();
         let now = now_dt.to_rfc3339();
         let transaction = Transaction {
@@ -442,11 +1087,11 @@ impl LocalDatabase {
             user_id: canonical_user_id.clone(),
             account_id,
             category_id,
-            name: input.name,
+            name,
             amount: input.amount,
-            kind: input.kind,
+            kind,
             transaction_date: input.transaction_date,
-            notes: input.notes,
+            notes: normalize_optional_text(input.notes),
             sync_version: 1,
             deleted_at: None,
             conflict_state: "none".to_string(),
@@ -477,22 +1122,199 @@ impl LocalDatabase {
             .map_err(|error| error.to_string())?;
 
         let payload = serde_json::to_string(&transaction).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "transaction",
+            &transaction.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(transaction)
+    }
+
+    pub fn update_transaction_for_user(
+        &self,
+        user_id: &str,
+        transaction_id: &str,
+        input: CreateTransactionInput,
+    ) -> Result<Transaction, String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_tx_id = validate_entity_uuid(transaction_id, "transaction_id")?;
+        let account_id = validate_entity_uuid(&input.account_id, "account_id")?;
+        let category_id = match input.category_id.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(validate_entity_uuid(raw, "category_id")?),
+            _ => None,
+        };
+        let name = validate_non_empty(&input.name, "Nama transaksi")?;
+        let kind = validate_transaction_kind(&input.kind)?;
+        if input.amount <= 0 {
+            return Err("Jumlah transaksi harus lebih dari 0.".to_string());
+        }
+
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+        let existing = connection
+            .query_row(
+                "select id, user_id, account_id, category_id, name, amount, kind,
+                        transaction_date, notes, sync_version, deleted_at, conflict_state,
+                        created_at, updated_at
+                 from transactions
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_tx_id, canonical_user_id],
+                row_to_transaction,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Transaksi tidak ditemukan.".to_string())?;
+
+        let account_exists: i64 = connection
+            .query_row(
+                "select count(*) from accounts
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![account_id, canonical_user_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if account_exists == 0 {
+            return Err("Rekening tidak ditemukan untuk pengguna aktif".to_string());
+        }
+
+        if let Some(ref cat_id) = category_id {
+            let category_exists: i64 = connection
+                .query_row(
+                    "select count(*) from categories
+                     where id = ?1 and user_id = ?2 and deleted_at is null",
+                    params![cat_id, canonical_user_id],
+                    |row| row.get(0),
+                )
+                .map_err(|error| error.to_string())?;
+            if category_exists == 0 {
+                return Err("Kategori tidak ditemukan untuk pengguna aktif".to_string());
+            }
+        }
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let updated = Transaction {
+            id: existing.id,
+            user_id: existing.user_id,
+            account_id,
+            category_id,
+            name,
+            amount: input.amount,
+            kind,
+            transaction_date: input.transaction_date,
+            notes: normalize_optional_text(input.notes),
+            sync_version: existing.sync_version + 1,
+            deleted_at: None,
+            conflict_state: existing.conflict_state,
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
         connection
             .execute(
-                "insert into sync_outbox (
-                    id, user_id, entity_type, entity_id, operation, payload, attempts, last_error, created_at
-                 ) values (?1, ?2, 'transaction', ?3, 'upsert', ?4, 0, null, ?5)",
+                "update transactions
+                 set account_id = ?1, category_id = ?2, name = ?3, amount = ?4, kind = ?5,
+                     transaction_date = ?6, notes = ?7, sync_version = ?8, updated_at = ?9
+                 where id = ?10 and user_id = ?11",
                 params![
-                    Uuid::new_v4().to_string(),
+                    updated.account_id,
+                    updated.category_id,
+                    updated.name,
+                    updated.amount,
+                    updated.kind,
+                    updated.transaction_date,
+                    updated.notes,
+                    updated.sync_version,
+                    now,
+                    updated.id,
                     canonical_user_id,
-                    transaction.id,
-                    payload,
-                    now
                 ],
             )
             .map_err(|error| error.to_string())?;
 
-        Ok(transaction)
+        let payload = serde_json::to_string(&updated).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "transaction",
+            &updated.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(updated)
+    }
+
+    pub fn delete_transaction_for_user(
+        &self,
+        user_id: &str,
+        transaction_id: &str,
+    ) -> Result<(), String> {
+        let canonical_user_id = validate_user_id(user_id)?;
+        let canonical_tx_id = validate_entity_uuid(transaction_id, "transaction_id")?;
+        let connection = self.connection.lock().map_err(|error| error.to_string())?;
+
+        let existing = connection
+            .query_row(
+                "select id, user_id, account_id, category_id, name, amount, kind,
+                        transaction_date, notes, sync_version, deleted_at, conflict_state,
+                        created_at, updated_at
+                 from transactions
+                 where id = ?1 and user_id = ?2 and deleted_at is null",
+                params![canonical_tx_id, canonical_user_id],
+                row_to_transaction,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "Transaksi tidak ditemukan.".to_string())?;
+
+        let now_dt = Utc::now();
+        let now = now_dt.to_rfc3339();
+        let deleted = Transaction {
+            id: existing.id,
+            user_id: existing.user_id,
+            account_id: existing.account_id,
+            category_id: existing.category_id,
+            name: existing.name,
+            amount: existing.amount,
+            kind: existing.kind,
+            transaction_date: existing.transaction_date,
+            notes: existing.notes,
+            sync_version: existing.sync_version + 1,
+            deleted_at: Some(now.clone()),
+            conflict_state: existing.conflict_state,
+            created_at: existing.created_at,
+            updated_at: now_dt,
+        };
+
+        connection
+            .execute(
+                "update transactions
+                 set deleted_at = ?1, sync_version = ?2, updated_at = ?1
+                 where id = ?3 and user_id = ?4",
+                params![
+                    now,
+                    deleted.sync_version,
+                    deleted.id,
+                    canonical_user_id
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+
+        let payload = serde_json::to_string(&deleted).map_err(|error| error.to_string())?;
+        enqueue_sync_upsert(
+            &connection,
+            &canonical_user_id,
+            "transaction",
+            &deleted.id,
+            &payload,
+            &now,
+        )?;
+
+        Ok(())
     }
 
     pub fn list_transactions_for_user(&self, user_id: &str) -> Result<Vec<Transaction>, String> {
@@ -597,6 +1419,55 @@ impl LocalDatabase {
     }
 }
 
+fn enqueue_sync_upsert(
+    connection: &Connection,
+    user_id: &str,
+    entity_type: &str,
+    entity_id: &str,
+    payload: &str,
+    now: &str,
+) -> Result<(), String> {
+    let existing_id = connection
+        .query_row(
+            "select id from sync_outbox
+             where user_id = ?1 and entity_type = ?2 and entity_id = ?3 and operation = 'upsert'
+             limit 1",
+            params![user_id, entity_type, entity_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?;
+
+    if let Some(id) = existing_id {
+        connection
+            .execute(
+                "update sync_outbox
+                 set payload = ?1, attempts = 0, last_error = null, created_at = ?2
+                 where id = ?3",
+                params![payload, now, id],
+            )
+            .map_err(|error| error.to_string())?;
+    } else {
+        connection
+            .execute(
+                "insert into sync_outbox (
+                    id, user_id, entity_type, entity_id, operation, payload, attempts, last_error, created_at
+                 ) values (?1, ?2, ?3, ?4, 'upsert', ?5, 0, null, ?6)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    user_id,
+                    entity_type,
+                    entity_id,
+                    payload,
+                    now
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+    }
+
+    Ok(())
+}
+
 fn validate_user_id(user_id: &str) -> Result<String, String> {
     Uuid::parse_str(user_id.trim())
         .map(|uuid| uuid.hyphenated().to_string())
@@ -609,6 +1480,44 @@ fn validate_entity_uuid(id: &str, label: &str) -> Result<String, String> {
         .map_err(|_| format!("{label} harus berupa UUID yang valid."))
 }
 
+fn validate_non_empty(value: &str, label: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} wajib diisi."));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn normalize_optional_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn validate_account_type(account_type: &str) -> Result<String, String> {
+    let normalized = account_type.trim().to_lowercase();
+    match normalized.as_str() {
+        "bank" | "cash" | "card" | "investment" | "other" => Ok(normalized),
+        _ => Err("Jenis dompet tidak valid.".to_string()),
+    }
+}
+
+fn validate_category_kind(kind: &str) -> Result<String, String> {
+    let normalized = kind.trim().to_lowercase();
+    match normalized.as_str() {
+        "income" | "expense" => Ok(normalized),
+        _ => Err("Jenis kategori tidak valid.".to_string()),
+    }
+}
+
+fn validate_transaction_kind(kind: &str) -> Result<String, String> {
+    let normalized = kind.trim().to_lowercase();
+    match normalized.as_str() {
+        "income" | "expense" | "transfer" => Ok(normalized),
+        _ => Err("Jenis transaksi tidak valid.".to_string()),
+    }
+}
+
 fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
     let created_at: String = row.get(8)?;
     let updated_at: String = row.get(9)?;
@@ -619,6 +1528,27 @@ fn row_to_account(row: &rusqlite::Row<'_>) -> rusqlite::Result<Account> {
         account_type: row.get(3)?,
         opening_balance: row.get(4)?,
         currency: row.get(5)?,
+        sync_version: row.get(6)?,
+        deleted_at: row.get(7)?,
+        created_at: DateTime::parse_from_rfc3339(&created_at)
+            .map(|value| value.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now()),
+        updated_at: DateTime::parse_from_rfc3339(&updated_at)
+            .map(|value| value.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now()),
+    })
+}
+
+fn row_to_category(row: &rusqlite::Row<'_>) -> rusqlite::Result<Category> {
+    let created_at: String = row.get(8)?;
+    let updated_at: String = row.get(9)?;
+    Ok(Category {
+        id: row.get(0)?,
+        user_id: row.get(1)?,
+        name: row.get(2)?,
+        kind: row.get(3)?,
+        color: row.get(4)?,
+        icon: row.get(5)?,
         sync_version: row.get(6)?,
         deleted_at: row.get(7)?,
         created_at: DateTime::parse_from_rfc3339(&created_at)
@@ -671,6 +1601,17 @@ pub struct Account {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertAccountInput {
+    pub name: String,
+    #[serde(alias = "type")]
+    pub account_type: String,
+    #[serde(alias = "opening_balance")]
+    pub opening_balance: i64,
+    pub currency: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct RemoteAccountPayload {
     pub id: String,
     pub user_id: String,
@@ -697,6 +1638,29 @@ pub struct Category {
     pub deleted_at: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpsertCategoryInput {
+    pub name: String,
+    pub kind: String,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RemoteCategoryPayload {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub kind: String,
+    pub color: Option<String>,
+    pub icon: Option<String>,
+    pub sync_version: i64,
+    pub deleted_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -830,12 +1794,93 @@ fn list_accounts(
 }
 
 #[tauri::command]
+fn create_account(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    input: UpsertAccountInput,
+) -> Result<Account, String> {
+    state.create_account_for_user(&user_id, input)
+}
+
+#[tauri::command]
+fn update_account(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    account_id: String,
+    input: UpsertAccountInput,
+) -> Result<Account, String> {
+    state.update_account_for_user(&user_id, &account_id, input)
+}
+
+#[tauri::command]
+fn delete_account(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    account_id: String,
+) -> Result<(), String> {
+    state.delete_account_for_user(&user_id, &account_id)
+}
+
+#[tauri::command]
 fn upsert_remote_accounts(
     state: tauri::State<LocalDatabase>,
     user_id: String,
     accounts: Vec<RemoteAccountPayload>,
 ) -> Result<usize, String> {
     state.upsert_remote_accounts_for_user(&user_id, accounts)
+}
+
+#[tauri::command]
+fn ensure_default_categories(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+) -> Result<Vec<Category>, String> {
+    state.ensure_default_categories_for_user(&user_id)
+}
+
+#[tauri::command]
+fn list_categories(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+) -> Result<Vec<Category>, String> {
+    state.list_categories_for_user(&user_id)
+}
+
+#[tauri::command]
+fn create_category(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    input: UpsertCategoryInput,
+) -> Result<Category, String> {
+    state.create_category_for_user(&user_id, input)
+}
+
+#[tauri::command]
+fn update_category(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    category_id: String,
+    input: UpsertCategoryInput,
+) -> Result<Category, String> {
+    state.update_category_for_user(&user_id, &category_id, input)
+}
+
+#[tauri::command]
+fn delete_category(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    category_id: String,
+) -> Result<(), String> {
+    state.delete_category_for_user(&user_id, &category_id)
+}
+
+#[tauri::command]
+fn upsert_remote_categories(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    categories: Vec<RemoteCategoryPayload>,
+) -> Result<usize, String> {
+    state.upsert_remote_categories_for_user(&user_id, categories)
 }
 
 #[tauri::command]
@@ -854,6 +1899,25 @@ fn create_transaction(
     input: CreateTransactionInput,
 ) -> Result<Transaction, String> {
     state.create_transaction_for_user(&user_id, input)
+}
+
+#[tauri::command]
+fn update_transaction(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    transaction_id: String,
+    input: CreateTransactionInput,
+) -> Result<Transaction, String> {
+    state.update_transaction_for_user(&user_id, &transaction_id, input)
+}
+
+#[tauri::command]
+fn delete_transaction(
+    state: tauri::State<LocalDatabase>,
+    user_id: String,
+    transaction_id: String,
+) -> Result<(), String> {
+    state.delete_transaction_for_user(&user_id, &transaction_id)
 }
 
 #[tauri::command]
@@ -920,9 +1984,20 @@ pub fn run() {
             auth_keyring::auth_remove_session_item,
             ensure_default_account,
             list_accounts,
+            create_account,
+            update_account,
+            delete_account,
             upsert_remote_accounts,
+            ensure_default_categories,
+            list_categories,
+            create_category,
+            update_category,
+            delete_category,
+            upsert_remote_categories,
             upsert_remote_transactions,
             create_transaction,
+            update_transaction,
+            delete_transaction,
             list_transactions,
             list_pending_sync,
             complete_sync_item,
@@ -983,12 +2058,128 @@ mod tests {
     }
 
     #[test]
-    fn create_transaction_validates_user_and_account_and_orders_outbox() {
+    fn account_crud_validates_guards_and_coalesces_outbox() {
+        let db = LocalDatabase::open_in_memory().expect("open db");
+        let first = db.ensure_default_account_for_user(user_a()).expect("first");
+        assert!(db.delete_account_for_user(user_a(), &first.id).is_err());
+
+        let bank = db
+            .create_account_for_user(
+                user_a(),
+                UpsertAccountInput {
+                    name: "BCA Utama".to_string(),
+                    account_type: "bank".to_string(),
+                    opening_balance: 5_000_000,
+                    currency: Some("IDR".to_string()),
+                },
+            )
+            .expect("create bank");
+
+        let updated = db
+            .update_account_for_user(
+                user_a(),
+                &bank.id,
+                UpsertAccountInput {
+                    name: "BCA Prioritas".to_string(),
+                    account_type: "bank".to_string(),
+                    opening_balance: 7_500_000,
+                    currency: None,
+                },
+            )
+            .expect("update bank");
+        assert_eq!(updated.sync_version, 2);
+        assert_eq!(updated.name, "BCA Prioritas");
+
+        // Outbox coalesced: only 2 rows total (first + bank).
+        let outbox = db.list_pending_sync_for_user(user_a()).unwrap();
+        assert_eq!(outbox.len(), 2);
+
+        // Attach active transaction to bank -> delete must fail.
+        let tx = db
+            .create_transaction_for_user(
+                user_a(),
+                CreateTransactionInput {
+                    account_id: bank.id.clone(),
+                    category_id: None,
+                    name: "Transfer masuk".to_string(),
+                    amount: 100_000,
+                    kind: "income".to_string(),
+                    transaction_date: "2026-12-19".to_string(),
+                    notes: None,
+                },
+            )
+            .expect("tx");
+        assert!(db.delete_account_for_user(user_a(), &bank.id).is_err());
+
+        // Delete transaction -> account delete succeeds.
+        db.delete_transaction_for_user(user_a(), &tx.id)
+            .expect("delete tx");
+        db.delete_account_for_user(user_a(), &bank.id)
+            .expect("delete bank");
+
+        let remaining = db.list_accounts_for_user(user_a()).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, first.id);
+    }
+
+    #[test]
+    fn categories_seed_once_and_support_full_crud() {
+        let db = LocalDatabase::open_in_memory().expect("open db");
+        let seeded = db.ensure_default_categories_for_user(user_a()).unwrap();
+        assert_eq!(seeded.len(), 6);
+
+        // Soft-delete all seeded categories and ensure they are NOT re-seeded.
+        for cat in &seeded {
+            db.delete_category_for_user(user_a(), &cat.id).unwrap();
+        }
+        let after_reseed_attempt = db.ensure_default_categories_for_user(user_a()).unwrap();
+        assert!(after_reseed_attempt.is_empty());
+
+        let created = db
+            .create_category_for_user(
+                user_a(),
+                UpsertCategoryInput {
+                    name: "Kesehatan".to_string(),
+                    kind: "expense".to_string(),
+                    color: Some("#2f8e69".to_string()),
+                    icon: None,
+                },
+            )
+            .unwrap();
+        let updated = db
+            .update_category_for_user(
+                user_a(),
+                &created.id,
+                UpsertCategoryInput {
+                    name: "Medis".to_string(),
+                    kind: "expense".to_string(),
+                    color: Some("#3158d4".to_string()),
+                    icon: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.sync_version, 2);
+        assert_eq!(updated.name, "Medis");
+    }
+
+    #[test]
+    fn create_update_delete_transaction_validates_relations_and_orders_outbox() {
         let db = LocalDatabase::open_in_memory().expect("open db");
         let account_a = db.ensure_default_account_for_user(user_a()).expect("acct a");
         let _account_b = db.ensure_default_account_for_user(user_b()).expect("acct b");
+        let cat_a = db
+            .create_category_for_user(
+                user_a(),
+                UpsertCategoryInput {
+                    name: "Kopi".to_string(),
+                    kind: "expense".to_string(),
+                    color: Some("#d8684c".to_string()),
+                    icon: None,
+                },
+            )
+            .expect("cat a");
 
-        // Reject legacy non-UUID user_id.
+        // Reject invalid owner / account / cross-user category.
         assert!(
             db.create_transaction_for_user(
                 "local",
@@ -1004,8 +2195,6 @@ mod tests {
             )
             .is_err()
         );
-
-        // Reject legacy non-UUID account_id.
         assert!(
             db.create_transaction_for_user(
                 user_a(),
@@ -1021,14 +2210,12 @@ mod tests {
             )
             .is_err()
         );
-
-        // Reject user B referencing user A's account.
         assert!(
             db.create_transaction_for_user(
                 user_b(),
                 CreateTransactionInput {
                     account_id: account_a.id.clone(),
-                    category_id: None,
+                    category_id: Some(cat_a.id.clone()),
                     name: "Cross user".to_string(),
                     amount: 1000,
                     kind: "expense".to_string(),
@@ -1039,36 +2226,48 @@ mod tests {
             .is_err()
         );
 
-        // Succeeds for valid owner & account.
         let tx = db
             .create_transaction_for_user(
                 user_a(),
                 CreateTransactionInput {
                     account_id: account_a.id.clone(),
-                    category_id: None,
+                    category_id: Some(cat_a.id.clone()),
                     name: "Makan siang".to_string(),
-                    amount: 45000,
+                    amount: 45_000,
                     kind: "expense".to_string(),
                     transaction_date: "2026-12-19".to_string(),
-                    notes: Some("Makan & minum".to_string()),
+                    notes: Some("Warung".to_string()),
                 },
             )
             .expect("create tx");
 
-        assert_eq!(tx.user_id, user_a());
-        assert_eq!(db.list_transactions_for_user(user_a()).unwrap().len(), 1);
-        assert_eq!(db.list_transactions_for_user(user_b()).unwrap().len(), 0);
+        let updated = db
+            .update_transaction_for_user(
+                user_a(),
+                &tx.id,
+                CreateTransactionInput {
+                    account_id: account_a.id.clone(),
+                    category_id: Some(cat_a.id.clone()),
+                    name: "Makan malam".to_string(),
+                    amount: 75_000,
+                    kind: "expense".to_string(),
+                    transaction_date: "2026-12-19".to_string(),
+                    notes: Some("Restoran".to_string()),
+                },
+            )
+            .expect("update tx");
+        assert_eq!(updated.sync_version, 2);
+        assert_eq!(updated.amount, 75_000);
 
         let outbox_a = db.list_pending_sync_for_user(user_a()).unwrap();
-        assert_eq!(outbox_a.len(), 2);
+        assert_eq!(outbox_a.len(), 3);
         assert_eq!(outbox_a[0].entity_type, "account");
-        assert_eq!(outbox_a[1].entity_type, "transaction");
+        assert_eq!(outbox_a[1].entity_type, "category");
+        assert_eq!(outbox_a[2].entity_type, "transaction");
 
-        let outbox_b = db.list_pending_sync_for_user(user_b()).unwrap();
-        assert_eq!(outbox_b.len(), 1);
-        assert_eq!(outbox_b[0].entity_type, "account");
-
-        assert_eq!(db.get_sync_status_for_user(user_a()).unwrap().pending, 2);
-        assert_eq!(db.get_sync_status_for_user(user_b()).unwrap().pending, 1);
+        db.delete_transaction_for_user(user_a(), &tx.id)
+            .expect("delete tx");
+        assert_eq!(db.list_transactions_for_user(user_a()).unwrap().len(), 0);
+        assert_eq!(db.list_transactions_for_user(user_b()).unwrap().len(), 0);
     }
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -23,6 +23,12 @@ import {
   YAxis,
 } from "recharts";
 import "./App.css";
+import {
+  createLocalTransaction,
+  isNativeApp,
+  listLocalTransactions,
+  syncPendingMutations,
+} from "./lib/localStore";
 
 type Transaction = {
   id: number;
@@ -71,6 +77,32 @@ function App() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [period, setPeriod] = useState("Bulan ini");
+  const [syncLabel, setSyncLabel] = useState("Sinkron");
+
+  useEffect(() => {
+    if (!isNativeApp()) return;
+
+    void (async () => {
+      const localTransactions = await listLocalTransactions();
+      if (localTransactions.length > 0) {
+        setTransactions(
+          localTransactions.map((item) => ({
+            id: 0,
+            name: item.name,
+            category: item.category_id || "Tanpa kategori",
+            date: item.transaction_date,
+            amount: item.amount,
+            type: item.kind === "income" ? "income" : "expense",
+            icon: item.name.charAt(0).toUpperCase(),
+          })),
+        );
+      }
+
+      setSyncLabel("Sinkronkan");
+      const synced = await syncPendingMutations();
+      setSyncLabel(synced > 0 ? "Tersinkron" : "Siap sinkron");
+    })();
+  }, []);
 
   const totals = useMemo(() => {
     const income = transactions
@@ -87,6 +119,36 @@ function App() {
     const form = new FormData(event.currentTarget);
     const amount = Number(form.get("amount"));
     if (!amount) return;
+
+    if (isNativeApp()) {
+      void (async () => {
+        const transaction = await createLocalTransaction({
+          accountId: "default-cash",
+          categoryId: null,
+          name: String(form.get("name")),
+          amount,
+          kind: form.get("type") === "income" ? "income" : "expense",
+          transactionDate: new Date().toISOString().slice(0, 10),
+          notes: null,
+        });
+        setTransactions((items) => [
+          {
+            id: 0,
+            name: transaction.name,
+            category: String(form.get("category")),
+            date: "Hari ini",
+            amount: transaction.amount,
+            type: transaction.kind === "income" ? "income" : "expense",
+            icon: transaction.name.charAt(0).toUpperCase(),
+          },
+          ...items,
+        ]);
+        setSyncLabel("Belum sinkron");
+        await syncPendingMutations();
+      })();
+      setIsModalOpen(false);
+      return;
+    }
 
     setTransactions((items) => [
       {
@@ -171,7 +233,7 @@ function App() {
             <article className="balance-card">
               <div className="balance-heading">
                 <span>Saldo tersedia</span>
-                <span className="sync-state"><i /> Sinkron</span>
+                <span className="sync-state"><i /> {syncLabel}</span>
               </div>
               <strong className="balance-value">{formatRupiah(totals.balance)}</strong>
               <div className="balance-footer">

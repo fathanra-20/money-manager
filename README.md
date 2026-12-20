@@ -128,8 +128,8 @@ sudo pacman -Sy arca-money-manager-bin
 ### 3. Alternatif: Unduh `.pkg.tar.zst` atau build lewat `PKGBUILD`
 
 ```bash
-curl -LO https://github.com/fathanra-20/arca-releases/releases/download/v0.1.0-alpha.2/arca-money-manager-bin-0.1.0alpha2-1-x86_64.pkg.tar.zst
-paru -U ./arca-money-manager-bin-0.1.0alpha2-1-x86_64.pkg.tar.zst
+curl -LO https://github.com/fathanra-20/arca-releases/releases/download/v0.1.0-alpha.3/arca-money-manager-bin-0.1.0alpha3-1-x86_64.pkg.tar.zst
+paru -U ./arca-money-manager-bin-0.1.0alpha3-1-x86_64.pkg.tar.zst
 
 # atau build lokal:
 cd packaging/aur/arca-money-manager-bin

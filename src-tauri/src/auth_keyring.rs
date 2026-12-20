@@ -62,10 +62,12 @@ impl CredentialBackend for OsKeyringBackend {
     }
 }
 
+#[allow(dead_code)]
 pub struct FileCredentialBackend {
     dir: PathBuf,
 }
 
+#[allow(dead_code)]
 impl FileCredentialBackend {
     pub fn new(dir: PathBuf) -> Self {
         Self { dir }

@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { ShieldCheck, RefreshCw, KeyRound, X } from "lucide-react";
+import { ShieldCheck, RefreshCw, KeyRound, Moon, Sun, X } from "lucide-react";
 import { isSupabaseConfigured } from "../../lib/supabase";
 import { useAuth } from "../../lib/authContext";
+import { useTheme } from "../../lib/themeContext";
 
 type AuthLayoutProps = {
   title: string;
@@ -17,6 +18,8 @@ export function AuthLayout({
   footer,
 }: AuthLayoutProps) {
   const { notice, clearNotice } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
 
   return (
     <div className="auth-shell">
@@ -34,7 +37,8 @@ export function AuthLayout({
           <h2>Catatan keuangan pribadi yang tenang dan terukur.</h2>
           <p className="auth-description">
             Masuk untuk mengakses rekening, anggaran, dan riwayat transaksi Anda
-            di perangkat web maupun desktop dengan proteksi sesi terpadu.
+            di perangkat web, desktop, maupun Android dengan proteksi sesi
+            terpadu.
           </p>
         </div>
 
@@ -61,6 +65,17 @@ export function AuthLayout({
       </aside>
 
       <main className="auth-main">
+        <button
+          type="button"
+          className="icon-button theme-toggle-btn auth-theme-toggle"
+          aria-label={isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"}
+          aria-pressed={isDark}
+          title={isDark ? "Mode terang (T)" : "Mode gelap (T)"}
+          onClick={toggleTheme}
+        >
+          {isDark ? <Sun size={18} /> : <Moon size={18} />}
+        </button>
+
         <div className="auth-card">
           <div className="brand auth-mobile-brand">
             <div className="brand-mark" aria-hidden="true">

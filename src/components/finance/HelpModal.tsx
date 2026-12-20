@@ -8,6 +8,7 @@ type HelpModalProps = {
 const SHORTCUTS: ReadonlyArray<{ keys: string; label: string }> = [
   { keys: "N", label: "Tambah transaksi baru" },
   { keys: "/", label: "Cari transaksi di halaman Transaksi" },
+  { keys: "T", label: "Ganti tema terang / gelap" },
   { keys: "1 – 7", label: "Pindah cepat antarhalaman sidebar" },
   { keys: "?", label: "Buka atau tutup modal bantuan" },
   { keys: "Esc", label: "Tutup dialog atau menu navigasi" },

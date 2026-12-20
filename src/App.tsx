@@ -16,12 +16,14 @@ import {
   LoaderCircle,
   LogOut,
   Menu,
+  Moon,
   Pencil,
   Plus,
   ReceiptText,
   Repeat,
   Search,
   Settings,
+  Sun,
   Tags,
   Target,
   Trash2,
@@ -29,6 +31,7 @@ import {
 } from "lucide-react";
 import "./App.css";
 import { useAuth } from "./lib/authContext";
+import { ThemeProvider, useTheme } from "./lib/themeContext";
 import { navigate, useRoutePath } from "./lib/router";
 import { getUserDisplayName, getUserInitials } from "./lib/userProfile";
 import {
@@ -223,6 +226,8 @@ function getGreetingPrefix(): string {
 
 function DashboardView() {
   const { user, signOut } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
+  const isDark = resolvedTheme === "dark";
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [focusSearchTrigger, setFocusSearchTrigger] = useState(0);
 
@@ -497,6 +502,12 @@ function DashboardView() {
         return;
       }
 
+      if (lower === "t") {
+        event.preventDefault();
+        toggleTheme();
+        return;
+      }
+
       if (event.key === "/") {
         event.preventDefault();
         setActiveTab("transactions");
@@ -518,7 +529,7 @@ function DashboardView() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [anyModalOpen, helpModalOpen, isMenuOpen]);
+  }, [anyModalOpen, helpModalOpen, isMenuOpen, toggleTheme]);
 
   function openNewTransactionModal() {
     setEditingTx(null);
@@ -1059,6 +1070,18 @@ function DashboardView() {
             <h1>{pageMeta[activeTab].title}</h1>
           </div>
           <div className="topbar-actions">
+            <button
+              className="icon-button theme-toggle-btn"
+              aria-label={
+                isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"
+              }
+              aria-pressed={isDark}
+              title={isDark ? "Mode terang (T)" : "Mode gelap (T)"}
+              type="button"
+              onClick={toggleTheme}
+            >
+              {isDark ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
             <button
               className="icon-button"
               aria-label="Cari"
@@ -1652,9 +1675,33 @@ function DashboardView() {
   );
 }
 
-function App() {
+function AppRoutes() {
   const { status } = useAuth();
+  const { toggleTheme } = useTheme();
   const path = useRoutePath();
+
+  useEffect(() => {
+    function handleAuthThemeShortcut(event: KeyboardEvent) {
+      if (status === "authenticated") return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key.toLowerCase() === "t") {
+        event.preventDefault();
+        toggleTheme();
+      }
+    }
+    window.addEventListener("keydown", handleAuthThemeShortcut);
+    return () => window.removeEventListener("keydown", handleAuthThemeShortcut);
+  }, [status, toggleTheme]);
 
   useEffect(() => {
     if (status === "loading") return;
@@ -1725,6 +1772,14 @@ function App() {
   }
 
   return <DashboardView />;
+}
+
+function App() {
+  return (
+    <ThemeProvider>
+      <AppRoutes />
+    </ThemeProvider>
+  );
 }
 
 export default App;

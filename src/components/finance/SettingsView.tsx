@@ -11,12 +11,16 @@ import {
   FileSpreadsheet,
   KeyRound,
   LoaderCircle,
+  Monitor,
+  Moon,
   Radio,
   RefreshCw,
+  Sun,
   Upload,
   UserRound,
 } from "lucide-react";
 import { useAuth } from "../../lib/authContext";
+import { useTheme, type ThemePreference } from "../../lib/themeContext";
 import {
   changePasswordSchema,
   updateProfileSchema,
@@ -99,6 +103,7 @@ export function SettingsView({
   onImportComplete,
 }: SettingsViewProps) {
   const { user, updateProfileName, changePassword } = useAuth();
+  const { preference, resolvedTheme, setPreference } = useTheme();
 
   const [profileFeedback, setProfileFeedback] = useState<{
     tone: "success" | "error";
@@ -448,6 +453,60 @@ export function SettingsView({
 
   return (
     <div className="finance-view settings-view">
+      <article className="panel settings-card settings-theme-card">
+        <div className="settings-card-head settings-card-head--split">
+          <div className="settings-card-head-main">
+            <span className="settings-icon" aria-hidden="true">
+              {resolvedTheme === "dark" ? <Moon size={18} /> : <Sun size={18} />}
+            </span>
+            <div>
+              <h2>Tampilan & Tema</h2>
+              <p>
+                Pilih suasana Alabaster (terang), Obsidian (gelap), atau ikuti
+                preferensi sistem perangkat Anda.
+              </p>
+            </div>
+          </div>
+
+          <div
+            className="segmented-tabs theme-segmented"
+            role="radiogroup"
+            aria-label="Pilihan tema tampilan"
+          >
+            {(
+              [
+                { key: "light", label: "Terang", Icon: Sun },
+                { key: "dark", label: "Gelap", Icon: Moon },
+                { key: "system", label: "Ikuti sistem", Icon: Monitor },
+              ] as ReadonlyArray<{
+                key: ThemePreference;
+                label: string;
+                Icon: typeof Sun;
+              }>
+            ).map(({ key, label, Icon }) => {
+              const selected = preference === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  className={
+                    selected
+                      ? "segmented-tab segmented-tab--active theme-seg-btn"
+                      : "segmented-tab theme-seg-btn"
+                  }
+                  onClick={() => setPreference(key)}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </article>
+
       <div className="settings-grid">
         <article className="panel settings-card">
           <div className="settings-card-head">

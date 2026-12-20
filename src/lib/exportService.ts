@@ -6,6 +6,7 @@ import type {
   LocalBudget,
   LocalCategory,
 } from "./localStore";
+import type { RecurringRule } from "./recurringService";
 
 export function escapeCsvCell(
   value: string | number | null | undefined,
@@ -59,9 +60,10 @@ export function buildFullBackupJson(input: {
   categories: LocalCategory[];
   budgets: LocalBudget[];
   transactions: DashboardTransaction[];
+  recurringRules?: RecurringRule[];
 }): string {
   const exportedAt = input.exportedAt ?? new Date().toISOString();
-  const payload = {
+  const payload: Record<string, unknown> = {
     schemaVersion: 1,
     app: "Arca Money Manager",
     exportedAt,
@@ -80,6 +82,10 @@ export function buildFullBackupJson(input: {
     budgets: input.budgets,
     transactions: input.transactions,
   };
+
+  if (input.recurringRules !== undefined) {
+    payload.recurringRules = input.recurringRules;
+  }
 
   return `${JSON.stringify(payload, null, 2)}\n`;
 }

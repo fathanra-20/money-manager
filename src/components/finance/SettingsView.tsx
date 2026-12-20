@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import {
@@ -13,6 +13,7 @@ import {
   LoaderCircle,
   Radio,
   RefreshCw,
+  Upload,
   UserRound,
 } from "lucide-react";
 import { useAuth } from "../../lib/authContext";
@@ -27,6 +28,15 @@ import {
   buildTransactionsCsv,
   saveExportFile,
 } from "../../lib/exportService";
+import {
+  executeCsvTransactionsImport,
+  executeJsonBackupImport,
+  previewCsvTransactionsImport,
+  previewJsonBackupImport,
+  type CsvImportPreview,
+  type JsonBackupPreview,
+} from "../../lib/importService";
+import type { RecurringRule } from "../../lib/recurringService";
 import { isNativeApp } from "../../lib/localStore";
 import type { RealtimeStatus } from "../../lib/realtimeSync";
 import {
@@ -48,6 +58,7 @@ type SettingsViewProps = {
   categories: LocalCategory[];
   budgets: LocalBudget[];
   transactions: DashboardTransaction[];
+  recurringRules?: RecurringRule[];
   conflicts: SyncConflictRecord[];
   pendingOutboxCount: number;
   syncLabel: string;
@@ -58,6 +69,7 @@ type SettingsViewProps = {
     conflict: SyncConflictRecord,
     resolution: SyncConflictResolution,
   ) => Promise<void>;
+  onImportComplete?: () => Promise<void>;
 };
 
 const REALTIME_LABELS: Record<RealtimeStatus, string> = {
@@ -76,6 +88,7 @@ export function SettingsView({
   categories,
   budgets,
   transactions,
+  recurringRules,
   conflicts,
   pendingOutboxCount,
   syncLabel,
@@ -83,6 +96,7 @@ export function SettingsView({
   formatRupiah,
   onManualSync,
   onResolveConflict,
+  onImportComplete,
 }: SettingsViewProps) {
   const { user, updateProfileName, changePassword } = useAuth();
 
@@ -114,6 +128,28 @@ export function SettingsView({
     tone: "success" | "error";
     text: string;
   } | null>(null);
+
+  const csvFileInputRef = useRef<HTMLInputElement>(null);
+  const jsonFileInputRef = useRef<HTMLInputElement>(null);
+  const [fallbackAccountId, setFallbackAccountId] = useState(
+    accounts[0]?.id ?? "",
+  );
+  const [csvPreview, setCsvPreview] = useState<CsvImportPreview | null>(null);
+  const [jsonPreview, setJsonPreview] = useState<JsonBackupPreview | null>(null);
+  const [isImporting, setIsImporting] = useState(false);
+  const [importFeedback, setImportFeedback] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (
+      accounts.length > 0 &&
+      !accounts.some((account) => account.id === fallbackAccountId)
+    ) {
+      setFallbackAccountId(accounts[0].id);
+    }
+  }, [accounts, fallbackAccountId]);
 
   const profileForm = useForm<UpdateProfileFormValues>({
     resolver: zodResolver(updateProfileSchema),
@@ -250,6 +286,10 @@ export function SettingsView({
         categories,
         budgets,
         transactions,
+        recurringRules:
+          recurringRules && recurringRules.length > 0
+            ? recurringRules
+            : undefined,
       });
       const result = await saveExportFile(
         fileName,
@@ -273,6 +313,138 @@ export function SettingsView({
       setExportingFormat(null);
     }
   }
+
+  async function handleCsvFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setImportFeedback(null);
+    setJsonPreview(null);
+    try {
+      const text = await file.text();
+      const preview = previewCsvTransactionsImport(text, {
+        accounts,
+        categories,
+        existingTransactions: transactions,
+        fallbackAccountId: fallbackAccountId || accounts[0]?.id,
+      });
+      if (!preview.ok) {
+        setCsvPreview(null);
+        setImportFeedback({
+          tone: "error",
+          text: preview.error ?? "Berkas CSV tidak valid.",
+        });
+        return;
+      }
+      setCsvPreview(preview);
+    } catch {
+      setCsvPreview(null);
+      setImportFeedback({
+        tone: "error",
+        text: "Gagal membaca berkas CSV.",
+      });
+    }
+  }
+
+  async function handleJsonFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setImportFeedback(null);
+    setCsvPreview(null);
+    try {
+      const text = await file.text();
+      const preview = previewJsonBackupImport(text, {
+        accounts,
+        categories,
+        budgets,
+        transactions,
+        recurringRules: recurringRules ?? [],
+      });
+      if (!preview.ok) {
+        setJsonPreview(null);
+        setImportFeedback({
+          tone: "error",
+          text: preview.error ?? "Cadangan JSON tidak valid.",
+        });
+        return;
+      }
+      setJsonPreview(preview);
+    } catch {
+      setJsonPreview(null);
+      setImportFeedback({
+        tone: "error",
+        text: "Gagal membaca berkas JSON.",
+      });
+    }
+  }
+
+  async function handleConfirmCsvImport() {
+    if (!csvPreview || csvPreview.readyCount === 0) return;
+    setIsImporting(true);
+    setImportFeedback(null);
+    try {
+      const result = await executeCsvTransactionsImport(csvPreview, {
+        accounts,
+        categories,
+      });
+      setCsvPreview(null);
+      await onImportComplete?.();
+      setImportFeedback({
+        tone: result.failedCount > 0 && result.importedCount === 0 ? "error" : "success",
+        text: `Impor CSV selesai: ${result.importedCount} transaksi ditambahkan, ${csvPreview.duplicateCount} duplikat dilewati, ${result.failedCount} gagal.`,
+      });
+    } catch (error) {
+      setImportFeedback({
+        tone: "error",
+        text: error instanceof Error ? error.message : "Gagal mengimpor CSV.",
+      });
+    } finally {
+      setIsImporting(false);
+    }
+  }
+
+  async function handleConfirmJsonImport() {
+    if (!jsonPreview || !jsonPreview.readyTotal) return;
+    if (!user?.id) {
+      setImportFeedback({
+        tone: "error",
+        text: "Sesi pengguna tidak ditemukan.",
+      });
+      return;
+    }
+    setIsImporting(true);
+    setImportFeedback(null);
+    try {
+      const result = await executeJsonBackupImport(jsonPreview, {
+        userId: user.id,
+        accounts,
+        categories,
+        budgets,
+        transactions,
+        recurringRules: recurringRules ?? [],
+      });
+      setJsonPreview(null);
+      await onImportComplete?.();
+      setImportFeedback({
+        tone: "success",
+        text: `Pemulihan JSON selesai: ${result.accountsCreated} dompet, ${result.categoriesCreated} kategori, ${result.budgetsCreated} anggaran, ${result.transactionsCreated} transaksi, ${result.recurringCreated} jadwal berulang dipulihkan (${result.skippedDuplicates} duplikat dilewati).`,
+      });
+    } catch (error) {
+      setImportFeedback({
+        tone: "error",
+        text:
+          error instanceof Error ? error.message : "Gagal memulihkan cadangan JSON.",
+      });
+    } finally {
+      setIsImporting(false);
+    }
+  }
+
+  const invalidCsvRows =
+    csvPreview?.rows.filter((row) => row.status === "invalid").slice(0, 5) ?? [];
 
   return (
     <div className="finance-view settings-view">
@@ -662,6 +834,191 @@ export function SettingsView({
                 : "Ekspor Cadangan Lengkap (JSON)"}
             </span>
           </button>
+        </div>
+
+        <div className="import-section">
+          <h3>Impor & Pemulihan Data</h3>
+          <p className="auth-helper">
+            Pratinjau otomatis memeriksa duplikat dan kesalahan format sebelum
+            data ditulis ke akun Anda.
+          </p>
+
+          {importFeedback && (
+            <div
+              className={`auth-alert auth-alert--${importFeedback.tone}`}
+              role={importFeedback.tone === "error" ? "alert" : "status"}
+            >
+              <span>{importFeedback.text}</span>
+            </div>
+          )}
+
+          <div className="import-controls">
+            {accounts.length > 0 && (
+              <label className="filter-select-field import-wallet-select">
+                <span>Dompet default CSV</span>
+                <select
+                  aria-label="Dompet default impor CSV"
+                  value={fallbackAccountId}
+                  onChange={(event) => setFallbackAccountId(event.target.value)}
+                >
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <input
+              ref={csvFileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="sr-only-input"
+              aria-label="Pilih berkas CSV"
+              onChange={(event) => void handleCsvFileSelected(event)}
+            />
+            <input
+              ref={jsonFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="sr-only-input"
+              aria-label="Pilih berkas JSON"
+              onChange={(event) => void handleJsonFileSelected(event)}
+            />
+
+            <div className="import-buttons">
+              <button
+                type="button"
+                className="auth-secondary-button"
+                disabled={isImporting}
+                onClick={() => csvFileInputRef.current?.click()}
+              >
+                <Upload size={15} aria-hidden="true" />
+                <span>Impor Transaksi (CSV)</span>
+              </button>
+              <button
+                type="button"
+                className="auth-secondary-button"
+                disabled={isImporting}
+                onClick={() => jsonFileInputRef.current?.click()}
+              >
+                <Upload size={15} aria-hidden="true" />
+                <span>Pulihkan Cadangan (JSON)</span>
+              </button>
+            </div>
+          </div>
+
+          {csvPreview && (
+            <div className="import-preview-card" role="region" aria-label="Pratinjau impor CSV">
+              <div className="import-preview-stats">
+                <strong>Pratinjau Impor CSV ({csvPreview.totalRows} baris)</strong>
+                <div className="import-preview-badges">
+                  <span className="meta-pill status-pill--safe">
+                    {csvPreview.readyCount} siap diimpor
+                  </span>
+                  <span className="meta-pill">
+                    {csvPreview.duplicateCount} duplikat
+                  </span>
+                  {csvPreview.invalidCount > 0 && (
+                    <span className="meta-pill status-pill--due">
+                      {csvPreview.invalidCount} tidak valid
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {invalidCsvRows.length > 0 && (
+                <ul className="import-error-list">
+                  {invalidCsvRows.map((row) => (
+                    <li key={row.rowNumber}>{row.reason}</li>
+                  ))}
+                </ul>
+              )}
+
+              <div className="import-preview-actions">
+                <button
+                  type="button"
+                  className="auth-secondary-button"
+                  disabled={isImporting}
+                  onClick={() => setCsvPreview(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="submit-button conflict-resolve-primary"
+                  disabled={isImporting || csvPreview.readyCount === 0}
+                  onClick={() => void handleConfirmCsvImport()}
+                >
+                  {isImporting ? "Mengimpor..." : "Jalankan impor"}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {jsonPreview && jsonPreview.counts && (
+            <div className="import-preview-card" role="region" aria-label="Pratinjau pemulihan JSON">
+              <div className="import-preview-stats">
+                <strong>
+                  Pratinjau Cadangan JSON
+                  {jsonPreview.exportedAt
+                    ? ` (${jsonPreview.exportedAt.slice(0, 10)})`
+                    : ""}
+                </strong>
+                <div className="import-preview-badges">
+                  <span className="meta-pill status-pill--safe">
+                    {jsonPreview.readyTotal ?? 0} item baru
+                  </span>
+                  <span className="meta-pill">
+                    {jsonPreview.duplicateTotal ?? 0} duplikat dilewati
+                  </span>
+                </div>
+              </div>
+
+              <ul className="import-breakdown-list">
+                <li>
+                  Dompet: {jsonPreview.counts.accounts.ready} baru,{" "}
+                  {jsonPreview.counts.accounts.duplicate} duplikat
+                </li>
+                <li>
+                  Kategori: {jsonPreview.counts.categories.ready} baru,{" "}
+                  {jsonPreview.counts.categories.duplicate} duplikat
+                </li>
+                <li>
+                  Anggaran: {jsonPreview.counts.budgets.ready} baru,{" "}
+                  {jsonPreview.counts.budgets.duplicate} duplikat
+                </li>
+                <li>
+                  Transaksi: {jsonPreview.counts.transactions.ready} baru,{" "}
+                  {jsonPreview.counts.transactions.duplicate} duplikat
+                </li>
+                <li>
+                  Jadwal berulang: {jsonPreview.counts.recurringRules.ready} baru,{" "}
+                  {jsonPreview.counts.recurringRules.duplicate} duplikat
+                </li>
+              </ul>
+
+              <div className="import-preview-actions">
+                <button
+                  type="button"
+                  className="auth-secondary-button"
+                  disabled={isImporting}
+                  onClick={() => setJsonPreview(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="submit-button conflict-resolve-primary"
+                  disabled={isImporting || (jsonPreview.readyTotal ?? 0) === 0}
+                  onClick={() => void handleConfirmJsonImport()}
+                >
+                  {isImporting ? "Memulihkan..." : "Jalankan pemulihan"}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       </article>
     </div>

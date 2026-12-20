@@ -163,3 +163,79 @@ export const transactionFormSchema = z
   });
 
 export type TransactionFormValues = z.infer<typeof transactionFormSchema>;
+
+export const RECURRING_FREQUENCIES = [
+  "daily",
+  "weekly",
+  "monthly",
+  "yearly",
+] as const;
+
+export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
+
+export const RECURRING_FREQUENCY_LABELS: Record<RecurringFrequency, string> = {
+  daily: "Harian",
+  weekly: "Mingguan",
+  monthly: "Bulanan",
+  yearly: "Tahunan",
+};
+
+export const recurringRuleFormSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Nama jadwal wajib diisi")
+      .max(80, "Nama jadwal maksimal 80 karakter"),
+    kind: z.enum(["expense", "income", "transfer"]),
+    amount: z
+      .number({ message: "Jumlah harus berupa angka" })
+      .int("Jumlah harus berupa bilangan bulat")
+      .min(1, "Jumlah harus lebih dari 0"),
+    accountId: z.string().min(1, "Dompet wajib dipilih"),
+    toAccountId: z.string().optional(),
+    categoryId: z.string().optional(),
+    frequency: z.enum(RECURRING_FREQUENCIES),
+    nextRunDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Tanggal jadwal tidak valid"),
+    endDate: z.string().optional(),
+    notes: z.string().max(240, "Catatan maksimal 240 karakter").optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.kind === "transfer") {
+      const target = data.toAccountId?.trim() ?? "";
+      if (!target) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["toAccountId"],
+          message: "Pilih dompet tujuan",
+        });
+      } else if (target === data.accountId) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["toAccountId"],
+          message: "Dompet asal dan tujuan harus berbeda",
+        });
+      }
+    }
+
+    const trimmedEnd = data.endDate?.trim() ?? "";
+    if (trimmedEnd) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmedEnd)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["endDate"],
+          message: "Tanggal selesai tidak valid",
+        });
+      } else if (trimmedEnd < data.nextRunDate) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["endDate"],
+          message: "Tanggal selesai tidak boleh sebelum tanggal jadwal berikutnya",
+        });
+      }
+    }
+  });
+
+export type RecurringRuleFormValues = z.infer<typeof recurringRuleFormSchema>;

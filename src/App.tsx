@@ -19,6 +19,7 @@ import {
   Pencil,
   Plus,
   ReceiptText,
+  Repeat,
   Search,
   Settings,
   Tags,
@@ -73,8 +74,19 @@ import type {
   AccountFormValues,
   BudgetFormValues,
   CategoryFormValues,
+  RecurringRuleFormValues,
   TransactionFormValues,
 } from "./lib/financeSchemas";
+import {
+  createRecurringRule,
+  deleteRecurringRule,
+  isRuleDue,
+  loadRecurringRules,
+  postRecurringOccurrences,
+  toggleRecurringRuleActive,
+  updateRecurringRule,
+  type RecurringRule,
+} from "./lib/recurringService";
 import { LoginPage } from "./components/auth/LoginPage";
 import { RegisterPage } from "./components/auth/RegisterPage";
 import { ForgotPasswordPage } from "./components/auth/ForgotPasswordPage";
@@ -129,6 +141,21 @@ const BudgetModal = lazy(() =>
     default: m.BudgetModal,
   })),
 );
+const RecurringView = lazy(() =>
+  import("./components/finance/RecurringView").then((m) => ({
+    default: m.RecurringView,
+  })),
+);
+const RecurringModal = lazy(() =>
+  import("./components/finance/RecurringModal").then((m) => ({
+    default: m.RecurringModal,
+  })),
+);
+const HelpModal = lazy(() =>
+  import("./components/finance/HelpModal").then((m) => ({
+    default: m.HelpModal,
+  })),
+);
 
 type DashboardTab =
   | "overview"
@@ -136,6 +163,7 @@ type DashboardTab =
   | "accounts"
   | "categories"
   | "budgets"
+  | "recurring"
   | "settings";
 
 type DeleteTarget =
@@ -143,6 +171,7 @@ type DeleteTarget =
   | { kind: "account"; item: AccountSummary }
   | { kind: "category"; item: LocalCategory }
   | { kind: "budget"; item: BudgetSummary }
+  | { kind: "recurring"; item: RecurringRule }
   | null;
 
 const navItems: ReadonlyArray<{
@@ -155,6 +184,17 @@ const navItems: ReadonlyArray<{
   { key: "accounts", label: "Dompet", icon: WalletCards },
   { key: "categories", label: "Kategori", icon: Tags },
   { key: "budgets", label: "Anggaran", icon: Target },
+  { key: "recurring", label: "Berulang", icon: Repeat },
+];
+
+const SHORTCUT_TAB_ORDER: ReadonlyArray<DashboardTab> = [
+  "overview",
+  "transactions",
+  "accounts",
+  "categories",
+  "budgets",
+  "recurring",
+  "settings",
 ];
 
 const ANALYTICS_PERIOD_OPTIONS: ReadonlyArray<{
@@ -226,6 +266,17 @@ function DashboardView() {
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [editingBudget, setEditingBudget] = useState<LocalBudget | null>(null);
 
+  const [recurringRules, setRecurringRules] = useState<RecurringRule[]>([]);
+  const [recurringModalOpen, setRecurringModalOpen] = useState(false);
+  const [editingRecurring, setEditingRecurring] =
+    useState<RecurringRule | null>(null);
+  const [isPostingRecurring, setIsPostingRecurring] = useState(false);
+  const [recurringNotice, setRecurringNotice] = useState<{
+    tone: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
+
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -251,7 +302,11 @@ function DashboardView() {
   );
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id) {
+      setRecurringRules([]);
+      return;
+    }
+    setRecurringRules(loadRecurringRules(user.id));
     let cancelled = false;
 
     const load = async () => {
@@ -384,6 +439,86 @@ function DashboardView() {
     }
     return Array.from(map.values()).sort((a, b) => b.amount - a.amount);
   }, [transactions]);
+
+  const dueRecurringCount = useMemo(
+    () => recurringRules.filter((rule) => isRuleDue(rule)).length,
+    [recurringRules],
+  );
+
+  const anyModalOpen =
+    txModalOpen ||
+    accountModalOpen ||
+    categoryModalOpen ||
+    budgetModalOpen ||
+    recurringModalOpen ||
+    Boolean(deleteTarget);
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      const isEditable =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        Boolean(target?.isContentEditable);
+
+      if (event.key === "Escape") {
+        if (helpModalOpen) {
+          event.preventDefault();
+          setHelpModalOpen(false);
+          return;
+        }
+        if (isMenuOpen) {
+          event.preventDefault();
+          setIsMenuOpen(false);
+        }
+        return;
+      }
+
+      if (isEditable) return;
+
+      if (event.key === "?") {
+        if (anyModalOpen) return;
+        event.preventDefault();
+        setHelpModalOpen((prev) => !prev);
+        return;
+      }
+
+      if (anyModalOpen || helpModalOpen) return;
+
+      const lower = event.key.toLowerCase();
+      if (lower === "n") {
+        event.preventDefault();
+        setEditingTx(null);
+        setTxModalOpen(true);
+        return;
+      }
+
+      if (event.key === "/") {
+        event.preventDefault();
+        setActiveTab("transactions");
+        setFocusSearchTrigger((count) => count + 1);
+        return;
+      }
+
+      const digitIndex = Number(event.key) - 1;
+      if (
+        /^[1-7]$/.test(event.key) &&
+        digitIndex >= 0 &&
+        digitIndex < SHORTCUT_TAB_ORDER.length
+      ) {
+        event.preventDefault();
+        setActiveTab(SHORTCUT_TAB_ORDER[digitIndex]);
+        setIsMenuOpen(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [anyModalOpen, helpModalOpen, isMenuOpen]);
 
   function openNewTransactionModal() {
     setEditingTx(null);
@@ -589,6 +724,10 @@ function DashboardView() {
           items.filter((item) => item.id !== deleteTarget.item.id),
         );
         setSyncLabel(result.syncStateLabel);
+      } else if (deleteTarget.kind === "recurring") {
+        if (user?.id) {
+          setRecurringRules(deleteRecurringRule(user.id, deleteTarget.item.id));
+        }
       } else {
         const result = await deleteFinanceCategory(deleteTarget.item.id);
         setCategories((items) =>
@@ -654,6 +793,101 @@ function DashboardView() {
     }
   }
 
+  async function handleSaveRecurring(values: RecurringRuleFormValues) {
+    if (!user?.id) return;
+    setRecurringNotice(null);
+    if (editingRecurring) {
+      setRecurringRules(
+        updateRecurringRule(user.id, editingRecurring.id, values),
+      );
+      setRecurringNotice({
+        tone: "success",
+        text: "Jadwal transaksi berulang berhasil diperbarui.",
+      });
+    } else {
+      const created = createRecurringRule(user.id, values);
+      setRecurringRules((prev) => [created, ...prev]);
+      setRecurringNotice({
+        tone: "success",
+        text: "Jadwal transaksi berulang berhasil ditambahkan.",
+      });
+    }
+  }
+
+  function handleToggleRecurring(rule: RecurringRule) {
+    if (!user?.id) return;
+    setRecurringRules(toggleRecurringRuleActive(user.id, rule.id));
+  }
+
+  async function handlePostRecurring(targetRuleId?: string) {
+    if (!user?.id) return;
+    setIsPostingRecurring(true);
+    setRecurringNotice(null);
+    try {
+      const result = await postRecurringOccurrences({
+        userId: user.id,
+        rules: recurringRules,
+        targetRuleId,
+        existingTransactions: transactions,
+        accounts,
+        categories,
+      });
+      setRecurringRules(result.updatedRules);
+      if (result.createdTransactions.length > 0) {
+        setTransactions((items) =>
+          [...result.createdTransactions, ...items].sort((a, b) =>
+            b.date.localeCompare(a.date),
+          ),
+        );
+      }
+      if (result.syncStateLabel) {
+        setSyncLabel(result.syncStateLabel);
+      }
+      const parts = [`${result.createdCount} transaksi dicatat`];
+      if (result.skippedDuplicateCount > 0) {
+        parts.push(`${result.skippedDuplicateCount} duplikat dilewati`);
+      }
+      if (result.skippedInvalidCount > 0) {
+        parts.push(`${result.skippedInvalidCount} dilewati karena dompet/data`);
+      }
+      setRecurringNotice({
+        tone:
+          result.skippedInvalidCount > 0 && result.createdCount === 0
+            ? "error"
+            : "success",
+        text: `Jadwal diproses: ${parts.join(", ")}.`,
+      });
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        void signOut();
+        return;
+      }
+      setRecurringNotice({
+        tone: "error",
+        text:
+          error instanceof Error
+            ? error.message
+            : "Gagal mencatat jadwal berulang.",
+      });
+    } finally {
+      setIsPostingRecurring(false);
+    }
+  }
+
+  async function handleImportComplete() {
+    if (user?.id) {
+      setRecurringRules(loadRecurringRules(user.id));
+    }
+    try {
+      const snapshot = await loadDashboardFinanceData();
+      applyFinanceSnapshot(snapshot);
+    } catch (error) {
+      if (error instanceof AuthRequiredError) {
+        void signOut();
+      }
+    }
+  }
+
   const pageMeta: Record<DashboardTab, { overline: string; title: string }> = {
     overview: {
       overline: "Ringkasan keuangan",
@@ -674,6 +908,10 @@ function DashboardView() {
     budgets: {
       overline: "Kontrol batas pengeluaran",
       title: "Anggaran",
+    },
+    recurring: {
+      overline: "Jadwal otomatis & rutin",
+      title: "Transaksi Berulang",
     },
     settings: {
       overline: "Preferensi, sinkronisasi & ekspor",
@@ -704,6 +942,13 @@ function DashboardView() {
       return {
         title: "Hapus anggaran?",
         description: `Anggaran "${deleteTarget.item.name}" sebesar ${formatRupiah(deleteTarget.item.amount)} akan dihapus dari daftar aktif Anda.`,
+        warning: undefined,
+      };
+    }
+    if (deleteTarget.kind === "recurring") {
+      return {
+        title: "Hapus jadwal berulang?",
+        description: `Jadwal "${deleteTarget.item.name}" sebesar ${formatRupiah(deleteTarget.item.amount)} akan dihapus. Transaksi yang sudah tercatat tetap aman.`,
         warning: undefined,
       };
     }
@@ -738,6 +983,14 @@ function DashboardView() {
             >
               <Icon size={19} strokeWidth={1.8} />
               <span>{label}</span>
+              {key === "recurring" && dueRecurringCount > 0 && (
+                <span
+                  className="nav-badge"
+                  aria-label={`${dueRecurringCount} jadwal jatuh tempo`}
+                >
+                  {dueRecurringCount}
+                </span>
+              )}
             </button>
           ))}
         </nav>
@@ -817,7 +1070,12 @@ function DashboardView() {
             >
               <Search size={19} />
             </button>
-            <button className="icon-button" aria-label="Bantuan" type="button">
+            <button
+              className="icon-button"
+              aria-label="Bantuan"
+              type="button"
+              onClick={() => setHelpModalOpen(true)}
+            >
               <CircleHelp size={19} />
             </button>
             <button
@@ -857,6 +1115,35 @@ function DashboardView() {
               >
                 Tinjau konflik
               </button>
+            </div>
+          )}
+
+          {dueRecurringCount > 0 && activeTab !== "recurring" && (
+            <div className="recurring-banner" role="status">
+              <div className="recurring-banner-copy">
+                <Repeat size={17} aria-hidden="true" />
+                <span>
+                  {dueRecurringCount} jadwal transaksi berulang telah jatuh
+                  tempo dan siap dicatat.
+                </span>
+              </div>
+              <div className="recurring-banner-actions">
+                <button
+                  type="button"
+                  className="auth-secondary-button"
+                  onClick={() => setActiveTab("recurring")}
+                >
+                  Kelola jadwal
+                </button>
+                <button
+                  type="button"
+                  className="submit-button recurring-cta-btn"
+                  disabled={isPostingRecurring}
+                  onClick={() => void handlePostRecurring()}
+                >
+                  {isPostingRecurring ? "Mencatat..." : "Catat jatuh tempo"}
+                </button>
+              </div>
             </div>
           )}
 
@@ -1239,12 +1526,39 @@ function DashboardView() {
               />
             )}
 
+            {activeTab === "recurring" && (
+              <RecurringView
+                rules={recurringRules}
+                accounts={accounts}
+                categories={categories}
+                isPosting={isPostingRecurring}
+                notice={recurringNotice}
+                formatRupiah={formatRupiah}
+                onAdd={() => {
+                  setEditingRecurring(null);
+                  setRecurringModalOpen(true);
+                }}
+                onEdit={(rule) => {
+                  setEditingRecurring(rule);
+                  setRecurringModalOpen(true);
+                }}
+                onDelete={(rule) => {
+                  setDeleteError(null);
+                  setDeleteTarget({ kind: "recurring", item: rule });
+                }}
+                onToggleActive={handleToggleRecurring}
+                onPostRuleNow={(rule) => handlePostRecurring(rule.id)}
+                onPostAllDue={() => handlePostRecurring()}
+              />
+            )}
+
             {activeTab === "settings" && (
               <SettingsView
                 accounts={accounts}
                 categories={categories}
                 budgets={budgets}
                 transactions={transactions}
+                recurringRules={recurringRules}
                 conflicts={conflicts}
                 pendingOutboxCount={pendingOutboxCount}
                 syncLabel={syncLabel}
@@ -1252,6 +1566,7 @@ function DashboardView() {
                 formatRupiah={formatRupiah}
                 onManualSync={handleManualSync}
                 onResolveConflict={handleResolveConflict}
+                onImportComplete={handleImportComplete}
               />
             )}
           </Suspense>
@@ -1297,6 +1612,25 @@ function DashboardView() {
             categories={categories}
             onClose={() => setBudgetModalOpen(false)}
             onSubmit={handleSaveBudget}
+          />
+        )}
+
+        {recurringModalOpen && (
+          <RecurringModal
+            isOpen={recurringModalOpen}
+            editingRule={editingRecurring}
+            accounts={accounts}
+            categories={categories}
+            defaultAccountId={defaultAccountId}
+            onClose={() => setRecurringModalOpen(false)}
+            onSubmit={handleSaveRecurring}
+          />
+        )}
+
+        {helpModalOpen && (
+          <HelpModal
+            isOpen={helpModalOpen}
+            onClose={() => setHelpModalOpen(false)}
           />
         )}
       </Suspense>

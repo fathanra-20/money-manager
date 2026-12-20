@@ -1,7 +1,7 @@
 # Maintainer: fathanra-20 <fathanra-20@users.noreply.github.com>
 pkgname=arca-money-manager-bin
-pkgver=0.1.0alpha3
-_tag=v0.1.0-alpha.3
+pkgver=0.1.0alpha4
+_tag=v0.1.0-alpha.4
 _appver=0.1.0
 pkgrel=1
 pkgdesc="Arca Money Manager — pengatur keuangan lintas platform berbasis Tauri v2 + Rust"
@@ -22,7 +22,7 @@ source=(
 )
 noextract=("${pkgname}-${pkgver}.deb")
 sha256sums=(
-  'b9d39185f28afb80e55d2e1766a77d39cdd8c8153bffc32fcf25396af46355ca'
+  '943d23a8c74d2bfe67c8dc231ed06754677664a541f30c3cc4e1ad9e6c682509'
   '3803b7010c5075fc7a802c3c59438b3453b94703ca007a2d27fad64997a664a6'
 )
 

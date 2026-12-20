@@ -58,6 +58,10 @@ npm run build:desktop
 
 # Build binary native desktop saja tanpa bundler (.deb/.rpm/.AppImage)
 npm run build:desktop:binary
+
+# Inisialisasi & build APK Android (Tauri v2 + Rust, butuh Android SDK/NDK + Java 17)
+npm run init:android
+npm run build:android
 ```
 
 Binary native hasil build tanpa bundler tersedia di:
@@ -66,12 +70,12 @@ Binary native hasil build tanpa bundler tersedia di:
 src-tauri/target/release/money-manager
 ```
 
-## CI/CD & Rilis Desktop Lintas OS
+## CI/CD & Rilis Multi-Platform (Windows, Linux, Android)
 
 Repositori menyediakan dua workflow GitHub Actions:
 
 1. **CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): berjalan otomatis pada push & pull request ke `main` untuk menjalankan `npm test`, `npm run build`, dan `cargo test`.
-2. **Release Desktop** ([`.github/workflows/release-desktop.yml`](.github/workflows/release-desktop.yml)): membangun installer **Linux**, **Windows**, dan **macOS** secara otomatis menggunakan `tauri-apps/tauri-action` lalu mengunggahnya sebagai draft GitHub Release.
+2. **Release Apps (Windows, Linux, Android)** ([`.github/workflows/release-desktop.yml`](.github/workflows/release-desktop.yml)): membangun **Linux** (`.AppImage`/`.deb`), **Windows** (`.msi`/`.exe`), dan **Android** (`.apk` Universal ARM64/ARMv7) menggunakan **Tauri v2 + Rust** lalu mengunggahnya ke GitHub Release (otomatis `pre-release` untuk tag yang mengandung `-` seperti `v0.1.0-alpha.1`).
 
 ### GitHub Secrets yang Dibutuhkan
 

@@ -2528,6 +2528,7 @@ fn export_file(
         .download_dir()
         .or_else(|_| app.path().document_dir())
         .or_else(|_| app.path().home_dir())
+        .or_else(|_| app.path().app_data_dir())
         .map_err(|error| error.to_string())?;
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let target = resolve_unique_export_path(&dir, &safe_name);

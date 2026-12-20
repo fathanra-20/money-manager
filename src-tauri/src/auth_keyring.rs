@@ -1,5 +1,11 @@
+use std::fs;
+use std::path::PathBuf;
+use tauri::Manager;
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use keyring::{Entry, Error as KeyringError};
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub const KEYRING_SERVICE: &str = "com.fathanra.money-manager";
 pub const MAX_CHUNK_BYTES: usize = 1800;
 const CHUNK_HEADER_PREFIX: &str = "__chunked__:";
@@ -26,8 +32,10 @@ pub trait CredentialBackend {
     fn delete_raw(&self, account: &str) -> Result<(), String>;
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub struct OsKeyringBackend;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl CredentialBackend for OsKeyringBackend {
     fn get_raw(&self, account: &str) -> Result<Option<String>, String> {
         let entry = Entry::new(KEYRING_SERVICE, account).map_err(|error| error.to_string())?;
@@ -49,6 +57,82 @@ impl CredentialBackend for OsKeyringBackend {
         let entry = Entry::new(KEYRING_SERVICE, account).map_err(|error| error.to_string())?;
         match entry.delete_credential() {
             Ok(()) | Err(KeyringError::NoEntry) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
+pub struct FileCredentialBackend {
+    dir: PathBuf,
+}
+
+impl FileCredentialBackend {
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    pub fn for_app(app: &tauri::AppHandle) -> Result<Self, String> {
+        let base_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+        Ok(Self::new(base_dir.join("auth_store")))
+    }
+
+    fn validate_account_name(account: &str) -> Result<(), String> {
+        if account.is_empty() || account.len() > 160 {
+            return Err("Nama entri penyimpanan sesi tidak valid.".to_string());
+        }
+        if account.contains("..")
+            || !account
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+        {
+            return Err("Karakter entri penyimpanan sesi tidak valid.".to_string());
+        }
+        Ok(())
+    }
+
+    fn entry_path(&self, account: &str) -> Result<PathBuf, String> {
+        Self::validate_account_name(account)?;
+        Ok(self.dir.join(format!("{account}.dat")))
+    }
+
+    fn ensure_secure_dir(&self) -> Result<(), String> {
+        fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700));
+        }
+        Ok(())
+    }
+}
+
+impl CredentialBackend for FileCredentialBackend {
+    fn get_raw(&self, account: &str) -> Result<Option<String>, String> {
+        let path = self.entry_path(account)?;
+        match fs::read_to_string(&path) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    fn set_raw(&self, account: &str, value: &str) -> Result<(), String> {
+        let path = self.entry_path(account)?;
+        self.ensure_secure_dir()?;
+        fs::write(&path, value.as_bytes()).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    fn delete_raw(&self, account: &str) -> Result<(), String> {
+        let path = self.entry_path(account)?;
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error.to_string()),
         }
     }
@@ -147,18 +231,52 @@ pub fn remove_session_value(backend: &dyn CredentialBackend, key: &str) -> Resul
 }
 
 #[tauri::command]
-pub fn auth_get_session_item(key: String) -> Result<Option<String>, String> {
-    get_session_value(&OsKeyringBackend, &key)
+pub fn auth_get_session_item(
+    #[allow(unused_variables)] app: tauri::AppHandle,
+    key: String,
+) -> Result<Option<String>, String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        return get_session_value(&OsKeyringBackend, &key);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let backend = FileCredentialBackend::for_app(&app)?;
+        return get_session_value(&backend, &key);
+    }
 }
 
 #[tauri::command]
-pub fn auth_set_session_item(key: String, value: String) -> Result<(), String> {
-    set_session_value(&OsKeyringBackend, &key, &value)
+pub fn auth_set_session_item(
+    #[allow(unused_variables)] app: tauri::AppHandle,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        return set_session_value(&OsKeyringBackend, &key, &value);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let backend = FileCredentialBackend::for_app(&app)?;
+        return set_session_value(&backend, &key, &value);
+    }
 }
 
 #[tauri::command]
-pub fn auth_remove_session_item(key: String) -> Result<(), String> {
-    remove_session_value(&OsKeyringBackend, &key)
+pub fn auth_remove_session_item(
+    #[allow(unused_variables)] app: tauri::AppHandle,
+    key: String,
+) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        return remove_session_value(&OsKeyringBackend, &key);
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let backend = FileCredentialBackend::for_app(&app)?;
+        return remove_session_value(&backend, &key);
+    }
 }
 
 #[cfg(test)]
@@ -249,5 +367,43 @@ mod tests {
         assert!(get_session_value(&backend, "arca-supabase-auth/../evil").is_err());
         assert!(remove_session_value(&backend, "short").is_err());
         assert!(validate_auth_key("arca-supabase-auth-code-verifier").is_ok());
+    }
+
+    #[test]
+    fn file_backend_round_trip_chunks_and_removes() {
+        let unique = format!("arca-auth-test-{}", uuid::Uuid::new_v4());
+        let dir = std::env::temp_dir().join(unique);
+        let backend = FileCredentialBackend::new(dir.clone());
+        let key = "arca-supabase-auth";
+
+        assert_eq!(get_session_value(&backend, key).unwrap(), None);
+
+        set_session_value(&backend, key, r#"{"access_token":"mobile"}"#).unwrap();
+        assert_eq!(
+            get_session_value(&backend, key).unwrap().as_deref(),
+            Some(r#"{"access_token":"mobile"}"#),
+        );
+
+        let large_value = "é".repeat(2500);
+        set_session_value(&backend, key, &large_value).unwrap();
+        assert_eq!(
+            get_session_value(&backend, key).unwrap().as_deref(),
+            Some(large_value.as_str()),
+        );
+
+        // Shrink removes old chunk files.
+        set_session_value(&backend, key, "compact").unwrap();
+        assert_eq!(
+            get_session_value(&backend, key).unwrap().as_deref(),
+            Some("compact"),
+        );
+        let entry_count = fs::read_dir(&dir).unwrap().count();
+        assert_eq!(entry_count, 1);
+
+        remove_session_value(&backend, key).unwrap();
+        assert_eq!(get_session_value(&backend, key).unwrap(), None);
+        assert!(backend.get_raw("../escape").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

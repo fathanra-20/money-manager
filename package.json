@@ -13,7 +13,9 @@
     "test": "vitest run",
     "tauri": "tauri",
     "build:desktop": "tauri build",
-    "build:desktop:binary": "tauri build --no-bundle"
+    "build:desktop:binary": "tauri build --no-bundle",
+    "init:android": "tauri android init",
+    "build:android": "tauri android build --apk"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.22",

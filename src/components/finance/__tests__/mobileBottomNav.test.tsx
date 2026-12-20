@@ -84,6 +84,10 @@ describe("Android & mobile bottom navbar", () => {
   const originalUserAgent = navigator.userAgent;
 
   beforeEach(() => {
+    window.localStorage.removeItem("arca.theme");
+    delete document.documentElement.dataset.platform;
+    document.documentElement.dataset.theme = "light";
+
     Object.defineProperty(window.navigator, "userAgent", {
       value:
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
@@ -124,10 +128,12 @@ describe("Android & mobile bottom navbar", () => {
       value: originalUserAgent,
       configurable: true,
     });
+    delete document.documentElement.dataset.platform;
+    window.localStorage.removeItem("arca.theme");
     vi.restoreAllMocks();
   });
 
-  it("renders bottom navbar without hamburger menu on Android and switches tabs", async () => {
+  it("places Tambah transaksi in center navbar, borderless search left of profile, and sets Android safe-area dataset", async () => {
     const user = userEvent.setup();
     renderDashboard();
 
@@ -135,41 +141,66 @@ describe("Android & mobile bottom navbar", () => {
       name: "Navigasi utama",
     });
     expect(nav.className).toContain("bottom-navbar");
+    expect(document.documentElement.dataset.platform).toBe("android");
     expect(screen.queryByRole("button", { name: /buka menu/i })).toBeNull();
 
+    const navButtons = within(nav).getAllByRole("button");
+    expect(navButtons.map((btn) => btn.getAttribute("aria-label") || btn.textContent?.trim())).toEqual([
+      "Ringkasan",
+      "Transaksi",
+      "Tambah transaksi",
+      "Dompet",
+      "Anggaran",
+    ]);
+
+    const header = screen.getByRole("banner");
+    const headerButtons = within(header).getAllByRole("button");
+    expect(headerButtons).toHaveLength(2);
+    expect(headerButtons[0]).toHaveAttribute("aria-label", "Cari");
+    expect(headerButtons[0].className).toContain("icon-button--borderless");
+    expect(headerButtons[1]).toHaveAttribute(
+      "aria-label",
+      "Profil dan menu lainnya",
+    );
+    expect(headerButtons[1].className).toContain("topbar-profile-button");
     expect(
-      within(nav).getByRole("button", { name: "Ringkasan" }),
-    ).toBeInTheDocument();
+      within(header).queryByRole("button", { name: "Tambah transaksi" }),
+    ).toBeNull();
     expect(
-      within(nav).getByRole("button", { name: "Transaksi" }),
-    ).toBeInTheDocument();
-    expect(
-      within(nav).getByRole("button", { name: "Dompet" }),
-    ).toBeInTheDocument();
-    expect(
-      within(nav).getByRole("button", { name: "Anggaran" }),
-    ).toBeInTheDocument();
-    expect(
-      within(nav).getByRole("button", { name: "Lainnya" }),
-    ).toBeInTheDocument();
+      within(header).queryByRole("button", { name: /mode (gelap|terang)/i }),
+    ).toBeNull();
 
     await user.click(within(nav).getByRole("button", { name: "Dompet" }));
     expect(
       await screen.findByRole("heading", { level: 1, name: "Dompet" }),
     ).toBeInTheDocument();
+
+    await user.click(
+      within(nav).getByRole("button", { name: "Tambah transaksi" }),
+    );
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
-  it("opens Lainnya bottom sheet with secondary menus and closes after selection", async () => {
+  it("opens profile menu with dark mode toggle and secondary routes from top-right profile button", async () => {
     const user = userEvent.setup();
     renderDashboard();
 
-    const nav = await screen.findByRole("navigation", {
-      name: "Navigasi utama",
+    const header = await screen.findByRole("banner");
+    const profileBtn = within(header).getByRole("button", {
+      name: "Profil dan menu lainnya",
     });
-    const moreBtn = within(nav).getByRole("button", { name: "Lainnya" });
-    await user.click(moreBtn);
+    await user.click(profileBtn);
 
-    const dialog = await screen.findByRole("dialog", { name: "Menu lainnya" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Menu profil dan lainnya",
+    });
+    const themeToggle = within(dialog).getByRole("button", {
+      name: /Aktifkan mode (gelap|terang)/i,
+    });
+    const initialTheme = document.documentElement.dataset.theme;
+    await user.click(themeToggle);
+    expect(document.documentElement.dataset.theme).not.toBe(initialTheme);
+
     expect(
       within(dialog).getByRole("button", { name: /Kategori/i }),
     ).toBeInTheDocument();
@@ -190,6 +221,8 @@ describe("Android & mobile bottom navbar", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Kategori" }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("dialog", { name: "Menu lainnya" })).toBeNull();
+    expect(
+      screen.queryByRole("dialog", { name: "Menu profil dan lainnya" }),
+    ).toBeNull();
   });
 });

@@ -13,7 +13,6 @@ import {
   ArrowUpRight,
   CircleHelp,
   LayoutDashboard,
-  LayoutGrid,
   LoaderCircle,
   LogOut,
   Moon,
@@ -190,21 +189,41 @@ const navItems: ReadonlyArray<{
   { key: "recurring", label: "Berulang", icon: Repeat },
 ];
 
-const primaryBottomNavItems: ReadonlyArray<{
+const leftBottomNavItems: ReadonlyArray<{
   key: DashboardTab;
   label: string;
   icon: typeof LayoutDashboard;
 }> = [
   { key: "overview", label: "Ringkasan", icon: LayoutDashboard },
   { key: "transactions", label: "Transaksi", icon: ReceiptText },
+];
+
+const rightBottomNavItems: ReadonlyArray<{
+  key: DashboardTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
   { key: "accounts", label: "Dompet", icon: WalletCards },
   { key: "budgets", label: "Anggaran", icon: Target },
 ];
 
+function isAndroidUserAgent(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Android/i.test(navigator.userAgent);
+}
+
+function syncPlatformDataset(): void {
+  if (typeof document === "undefined") return;
+  if (isAndroidUserAgent()) {
+    document.documentElement.dataset.platform = "android";
+  } else {
+    delete document.documentElement.dataset.platform;
+  }
+}
+
 function detectCompactNav(): boolean {
   if (typeof window === "undefined") return false;
-  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  if (/Android/i.test(ua)) return true;
+  if (isAndroidUserAgent()) return true;
   if (typeof window.matchMedia === "function") {
     return window.matchMedia("(max-width: 768px)").matches;
   }
@@ -212,9 +231,13 @@ function detectCompactNav(): boolean {
 }
 
 function useIsCompactNav(): boolean {
-  const [isCompact, setIsCompact] = useState<boolean>(() => detectCompactNav());
+  const [isCompact, setIsCompact] = useState<boolean>(() => {
+    syncPlatformDataset();
+    return detectCompactNav();
+  });
 
   useEffect(() => {
+    syncPlatformDataset();
     if (
       typeof window === "undefined" ||
       typeof window.matchMedia !== "function"
@@ -222,7 +245,10 @@ function useIsCompactNav(): boolean {
       return;
     }
     const mql = window.matchMedia("(max-width: 768px)");
-    const update = () => setIsCompact(detectCompactNav());
+    const update = () => {
+      syncPlatformDataset();
+      setIsCompact(detectCompactNav());
+    };
     update();
     if (typeof mql.addEventListener === "function") {
       mql.addEventListener("change", update);
@@ -294,11 +320,11 @@ function DashboardView() {
     useState<AnalyticsPeriod>("this_month");
   const [syncLabel, setSyncLabel] = useState("Memuat");
   const isCompactNav = useIsCompactNav();
-  const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
 
   useEffect(() => {
     if (!isCompactNav) {
-      setIsMoreSheetOpen(false);
+      setIsProfileMenuOpen(false);
     }
   }, [isCompactNav]);
 
@@ -527,9 +553,9 @@ function DashboardView() {
           setHelpModalOpen(false);
           return;
         }
-        if (isMoreSheetOpen) {
+        if (isProfileMenuOpen) {
           event.preventDefault();
-          setIsMoreSheetOpen(false);
+          setIsProfileMenuOpen(false);
         }
         return;
       }
@@ -574,22 +600,23 @@ function DashboardView() {
       ) {
         event.preventDefault();
         setActiveTab(SHORTCUT_TAB_ORDER[digitIndex]);
-        setIsMoreSheetOpen(false);
+        setIsProfileMenuOpen(false);
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [anyModalOpen, helpModalOpen, isMoreSheetOpen, toggleTheme]);
+  }, [anyModalOpen, helpModalOpen, isProfileMenuOpen, toggleTheme]);
 
   function openNewTransactionModal() {
+    setIsProfileMenuOpen(false);
     setEditingTx(null);
     setTxModalOpen(true);
   }
 
   function handleNavSelect(tab: DashboardTab) {
     setActiveTab(tab);
-    setIsMoreSheetOpen(false);
+    setIsProfileMenuOpen(false);
   }
 
   async function handleSaveTransaction(values: TransactionFormValues) {
@@ -1122,49 +1149,89 @@ function DashboardView() {
             <h1>{pageMeta[activeTab].title}</h1>
           </div>
           <div className="topbar-actions">
-            <button
-              className="icon-button theme-toggle-btn"
-              aria-label={
-                isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"
-              }
-              aria-pressed={isDark}
-              title={isDark ? "Mode terang (T)" : "Mode gelap (T)"}
-              type="button"
-              onClick={toggleTheme}
-            >
-              {isDark ? <Sun size={18} /> : <Moon size={18} />}
-            </button>
-            <button
-              className="icon-button"
-              aria-label="Cari"
-              type="button"
-              onClick={() => {
-                setIsMoreSheetOpen(false);
-                setActiveTab("transactions");
-                setFocusSearchTrigger((count) => count + 1);
-              }}
-            >
-              <Search size={19} />
-            </button>
-            {!isCompactNav && (
-              <button
-                className="icon-button"
-                aria-label="Bantuan"
-                type="button"
-                onClick={() => setHelpModalOpen(true)}
-              >
-                <CircleHelp size={19} />
-              </button>
+            {isCompactNav ? (
+              <>
+                <button
+                  className="icon-button icon-button--borderless"
+                  aria-label="Cari"
+                  type="button"
+                  onClick={() => {
+                    setIsProfileMenuOpen(false);
+                    setActiveTab("transactions");
+                    setFocusSearchTrigger((count) => count + 1);
+                  }}
+                >
+                  <Search size={20} strokeWidth={2} />
+                </button>
+                <button
+                  type="button"
+                  className={
+                    isProfileMenuOpen || isSecondaryTabActive
+                      ? "topbar-profile-button topbar-profile-button--active"
+                      : "topbar-profile-button"
+                  }
+                  aria-label="Profil dan menu lainnya"
+                  aria-expanded={isProfileMenuOpen}
+                  aria-haspopup="dialog"
+                  onClick={() => setIsProfileMenuOpen((open) => !open)}
+                >
+                  <span className="avatar avatar--topbar" aria-hidden="true">
+                    {initials}
+                  </span>
+                  {moreBadgeCount > 0 && (
+                    <span
+                      className="topbar-profile-badge"
+                      aria-label={`${moreBadgeCount} pemberitahuan`}
+                    >
+                      {moreBadgeCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  className="icon-button theme-toggle-btn"
+                  aria-label={
+                    isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"
+                  }
+                  aria-pressed={isDark}
+                  title={isDark ? "Mode terang (T)" : "Mode gelap (T)"}
+                  type="button"
+                  onClick={toggleTheme}
+                >
+                  {isDark ? <Sun size={18} /> : <Moon size={18} />}
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label="Cari"
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("transactions");
+                    setFocusSearchTrigger((count) => count + 1);
+                  }}
+                >
+                  <Search size={19} />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label="Bantuan"
+                  type="button"
+                  onClick={() => setHelpModalOpen(true)}
+                >
+                  <CircleHelp size={19} />
+                </button>
+                <button
+                  className="add-button"
+                  type="button"
+                  aria-label="Tambah transaksi"
+                  onClick={openNewTransactionModal}
+                >
+                  <Plus size={18} />
+                  <span>Tambah transaksi</span>
+                </button>
+              </>
             )}
-            <button
-              className="add-button"
-              type="button"
-              aria-label="Tambah transaksi"
-              onClick={openNewTransactionModal}
-            >
-              <Plus size={18} />
-              <span>Tambah transaksi</span>
-            </button>
           </div>
         </header>
 
@@ -1654,41 +1721,62 @@ function DashboardView() {
 
       {isCompactNav && (
         <>
-          {isMoreSheetOpen && (
+          {isProfileMenuOpen && (
             <>
               <button
-                className="bottom-sheet-backdrop"
+                className="profile-menu-backdrop"
                 type="button"
-                aria-label="Tutup menu lainnya"
-                onClick={() => setIsMoreSheetOpen(false)}
+                aria-label="Tutup menu profil"
+                onClick={() => setIsProfileMenuOpen(false)}
               />
               <div
-                className="bottom-sheet"
+                className="profile-menu-sheet"
                 role="dialog"
-                aria-label="Menu lainnya"
+                aria-label="Menu profil dan lainnya"
               >
-                <div className="bottom-sheet-profile-row">
-                  <div className="bottom-sheet-profile-info">
-                    <span className="avatar" aria-hidden="true">
-                      {initials}
-                    </span>
-                    <span className="profile-copy">
-                      <strong title={displayName}>{displayName}</strong>
-                      <small title={profileSubtext}>{profileSubtext}</small>
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="bottom-sheet-logout"
-                    onClick={() => {
-                      setIsMoreSheetOpen(false);
-                      void signOut();
-                    }}
-                  >
-                    <LogOut size={15} strokeWidth={1.9} aria-hidden="true" />
-                    <span>Keluar</span>
-                  </button>
+                <div className="profile-menu-header">
+                  <span className="avatar" aria-hidden="true">
+                    {initials}
+                  </span>
+                  <span className="profile-copy">
+                    <strong title={displayName}>{displayName}</strong>
+                    <small title={profileSubtext}>{profileSubtext}</small>
+                  </span>
                 </div>
+
+                <button
+                  type="button"
+                  className="profile-theme-toggle"
+                  aria-label={
+                    isDark ? "Aktifkan mode terang" : "Aktifkan mode gelap"
+                  }
+                  aria-pressed={isDark}
+                  onClick={toggleTheme}
+                >
+                  <span className="bottom-sheet-icon" aria-hidden="true">
+                    {isDark ? (
+                      <Sun size={18} strokeWidth={1.9} />
+                    ) : (
+                      <Moon size={18} strokeWidth={1.9} />
+                    )}
+                  </span>
+                  <span className="bottom-sheet-copy">
+                    <strong>Mode gelap</strong>
+                    <small>
+                      {isDark ? "Tema Obsidian aktif" : "Tema Alabaster aktif"}
+                    </small>
+                  </span>
+                  <span
+                    className={
+                      isDark
+                        ? "theme-switch-track theme-switch-track--on"
+                        : "theme-switch-track"
+                    }
+                    aria-hidden="true"
+                  >
+                    <span className="theme-switch-thumb" />
+                  </span>
+                </button>
 
                 <div className="bottom-sheet-list">
                   <button
@@ -1756,7 +1844,7 @@ function DashboardView() {
                     </span>
                     <span className="bottom-sheet-copy">
                       <strong>Pengaturan</strong>
-                      <small>Tema, sinkronisasi &amp; cadangan</small>
+                      <small>Sinkronisasi &amp; cadangan</small>
                     </span>
                     {conflicts.length > 0 && (
                       <span
@@ -1772,7 +1860,7 @@ function DashboardView() {
                     type="button"
                     className="bottom-sheet-item"
                     onClick={() => {
-                      setIsMoreSheetOpen(false);
+                      setIsProfileMenuOpen(false);
                       setHelpModalOpen(true);
                     }}
                   >
@@ -1785,13 +1873,25 @@ function DashboardView() {
                     </span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  className="profile-menu-logout"
+                  onClick={() => {
+                    setIsProfileMenuOpen(false);
+                    void signOut();
+                  }}
+                >
+                  <LogOut size={16} strokeWidth={1.9} aria-hidden="true" />
+                  <span>Keluar</span>
+                </button>
               </div>
             </>
           )}
 
           <nav className="bottom-navbar" aria-label="Navigasi utama">
-            {primaryBottomNavItems.map(({ key, label, icon: Icon }) => {
-              const isActive = activeTab === key && !isMoreSheetOpen;
+            {leftBottomNavItems.map(({ key, label, icon: Icon }) => {
+              const isActive = activeTab === key && !isProfileMenuOpen;
               return (
                 <button
                   key={key}
@@ -1812,35 +1912,38 @@ function DashboardView() {
               );
             })}
 
-            <button
-              type="button"
-              className={
-                isMoreSheetOpen || isSecondaryTabActive
-                  ? "bottom-nav-item bottom-nav-item--active"
-                  : "bottom-nav-item"
-              }
-              aria-expanded={isMoreSheetOpen}
-              aria-haspopup="dialog"
-              onClick={() => setIsMoreSheetOpen((open) => !open)}
-            >
-              <span className="bottom-nav-icon-pill" aria-hidden="true">
-                <LayoutGrid
-                  size={19}
-                  strokeWidth={
-                    isMoreSheetOpen || isSecondaryTabActive ? 2.2 : 1.85
+            <div className="bottom-nav-fab-slot">
+              <button
+                type="button"
+                className="bottom-nav-fab"
+                aria-label="Tambah transaksi"
+                onClick={openNewTransactionModal}
+              >
+                <Plus size={22} strokeWidth={2.5} aria-hidden="true" />
+              </button>
+            </div>
+
+            {rightBottomNavItems.map(({ key, label, icon: Icon }) => {
+              const isActive = activeTab === key && !isProfileMenuOpen;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={
+                    isActive
+                      ? "bottom-nav-item bottom-nav-item--active"
+                      : "bottom-nav-item"
                   }
-                />
-                {moreBadgeCount > 0 && (
-                  <span
-                    className="bottom-nav-badge"
-                    aria-label={`${moreBadgeCount} pemberitahuan`}
-                  >
-                    {moreBadgeCount}
+                  aria-current={activeTab === key ? "page" : undefined}
+                  onClick={() => handleNavSelect(key)}
+                >
+                  <span className="bottom-nav-icon-pill" aria-hidden="true">
+                    <Icon size={19} strokeWidth={isActive ? 2.2 : 1.85} />
                   </span>
-                )}
-              </span>
-              <span className="bottom-nav-label">Lainnya</span>
-            </button>
+                  <span className="bottom-nav-label">{label}</span>
+                </button>
+              );
+            })}
           </nav>
         </>
       )}
@@ -2024,6 +2127,10 @@ function AppRoutes() {
 }
 
 function App() {
+  useEffect(() => {
+    syncPlatformDataset();
+  }, []);
+
   return (
     <ThemeProvider>
       <AppRoutes />

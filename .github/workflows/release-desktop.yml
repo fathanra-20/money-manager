@@ -341,7 +341,7 @@ jobs:
           pkgname = arca-money-manager-bin
           EOF
 
-      - name: Mirror release assets and PKGBUILD to public arca-releases repo
+      - name: Mirror release assets, PKGBUILD, and pacman repo (gh-pages) to public arca-releases
         if: ${{ secrets.PUBLIC_RELEASES_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
@@ -351,13 +351,30 @@ jobs:
           if [[ "$TAG" == *-* ]]; then
             PRERELEASE_FLAG="--prerelease"
           fi
+
+          # Build Arch Linux package (.pkg.tar.zst) inside Arch container
+          mkdir -p /tmp/arch-build
+          cp /tmp/arca-pkgbuild/PKGBUILD /tmp/arch-build/
+          docker run --rm -v /tmp/arch-build:/pkg -v /tmp/release-assets:/assets -v "$PWD/LICENSE:/lic/LICENSE:ro" archlinux:base-devel bash -euo pipefail -c "
+            pacman -Sy --noconfirm >/dev/null
+            useradd -m builder
+            chown -R builder:builder /pkg
+            cp /assets/money-manager_${APPVER}_amd64.deb /pkg/arca-money-manager-bin-${PKGVER}.deb
+            cp /lic/LICENSE /pkg/LICENSE-${PKGVER}
+            chown builder:builder /pkg/arca-money-manager-bin-${PKGVER}.deb /pkg/LICENSE-${PKGVER}
+            su - builder -c 'cd /pkg && makepkg -f --noconfirm --nodeps --skipinteg'
+          "
+          ARCH_PKG=$(ls /tmp/arch-build/arca-money-manager-bin-*.pkg.tar.zst | head -n 1)
+          cp "$ARCH_PKG" /tmp/release-assets/
+          gh release upload "$TAG" "$ARCH_PKG" --clobber
+
           if gh release view "$TAG" -R "$PUBLIC_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" /tmp/release-assets/* -R "$PUBLIC_REPO" --clobber
           else
             gh release create "$TAG" /tmp/release-assets/* \
               -R "$PUBLIC_REPO" \
               --title "Arca Money Manager $TAG" \
-              --notes "Rilis publik Arca Money Manager (Windows, Linux, Arch/AUR, Android) berbasis **Tauri v2 + Rust**." \
+              --notes "Rilis publik Arca Money Manager (Windows, Linux, Arch/Pacman, Android) berbasis **Tauri v2 + Rust**." \
               $PRERELEASE_FLAG
           fi
 
@@ -370,6 +387,26 @@ jobs:
           if ! git -C /tmp/public-repo diff --cached --quiet; then
             git -C /tmp/public-repo commit -m "Update AUR PKGBUILD for $TAG"
             git -C /tmp/public-repo push origin main
+          fi
+
+          # Update gh-pages custom pacman repository (arca.db)
+          git clone --branch gh-pages "https://x-access-token:${GH_TOKEN}@github.com/${PUBLIC_REPO}.git" /tmp/gh-pages-repo
+          mkdir -p /tmp/gh-pages-repo/x86_64
+          cp "$ARCH_PKG" /tmp/gh-pages-repo/x86_64/
+          PKG_BASENAME=$(basename "$ARCH_PKG")
+          docker run --rm -v /tmp/gh-pages-repo/x86_64:/repo archlinux:base-devel bash -euo pipefail -c "
+            cd /repo
+            repo-add -R arca.db.tar.gz '$PKG_BASENAME'
+            rm -f arca.db arca.files
+            cp arca.db.tar.gz arca.db
+            cp arca.files.tar.gz arca.files
+          "
+          git -C /tmp/gh-pages-repo config user.name "fathanra-20"
+          git -C /tmp/gh-pages-repo config user.email "fathanra-20@users.noreply.github.com"
+          git -C /tmp/gh-pages-repo add x86_64
+          if ! git -C /tmp/gh-pages-repo diff --cached --quiet; then
+            git -C /tmp/gh-pages-repo commit -m "Update pacman repo to $TAG"
+            git -C /tmp/gh-pages-repo push origin gh-pages
           fi
 
       - name: Publish updated PKGBUILD to AUR

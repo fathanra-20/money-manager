@@ -97,34 +97,43 @@ git push origin v0.1.0
 
 Atau jalankan workflow **Release Desktop** secara manual melalui tab **Actions** (`workflow_dispatch`).
 
-## Instalasi di Arch Linux / CachyOS (pacman / paru / AUR)
+## Instalasi di Arch Linux / CachyOS (`paru` / `pacman` / Custom Repo)
 
-Binary rilis publik didistribusikan melalui repositori terpisah **[fathanra-20/arca-releases](https://github.com/fathanra-20/arca-releases)** sehingga source code utama tetap privat.
+Karena pendaftaran akun baru di `aur.archlinux.org` sedang ditutup sementara, **Arca** menyediakan **Custom Pacman Repository** publik di GitHub Pages (`fathanra-20/arca-releases`) sehingga Anda tetap bisa memakai `paru -S`, `pacman -S`, dan auto-update `paru -Syu` tanpa akun AUR — dan source code utama tetap privat.
 
-### 1. Pasang langsung paket `.pkg.tar.zst` (aktif sekarang)
+### 1. Setup & Install 1 Baris (Direkomendasikan)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/fathanra-20/arca-releases/main/install-arch.sh | bash
+```
+
+### 2. Setup Manual `/etc/pacman.conf`
+
+Tambahkan ke `/etc/pacman.conf`:
+
+```ini
+[arca]
+SigLevel = Optional TrustAll
+Server = https://fathanra-20.github.io/arca-releases/$arch
+```
+
+Lalu pasang/perbarui:
+
+```bash
+paru -Sy arca-money-manager-bin
+# atau:
+sudo pacman -Sy arca-money-manager-bin
+```
+
+### 3. Alternatif: Unduh `.pkg.tar.zst` atau build lewat `PKGBUILD`
 
 ```bash
 curl -LO https://github.com/fathanra-20/arca-releases/releases/download/v0.1.0-alpha.1/arca-money-manager-bin-0.1.0alpha1-1-x86_64.pkg.tar.zst
 paru -U ./arca-money-manager-bin-0.1.0alpha1-1-x86_64.pkg.tar.zst
-# atau:
-sudo pacman -U ./arca-money-manager-bin-0.1.0alpha1-1-x86_64.pkg.tar.zst
-```
 
-### 2. Build lokal lewat `PKGBUILD`
-
-```bash
+# atau build lokal:
 cd packaging/aur/arca-money-manager-bin
 makepkg -si
 ```
 
-### 3. Mengaktifkan `paru -S arca-money-manager-bin` di AUR (sekali setup)
-
-1. Daftar akun di https://aur.archlinux.org lalu buat SSH key khusus AUR (`ssh-keygen -t ed25519 -f ~/.ssh/id_aur -C "aur"`) dan tempel isi `~/.ssh/id_aur.pub` ke profil AUR Anda.
-2. Lakukan push pertama paket ke AUR:
-   ```bash
-   git clone ssh://aur@aur.archlinux.org/arca-money-manager-bin.git /tmp/arca-aur
-   cp packaging/aur/arca-money-manager-bin/{PKGBUILD,.SRCINFO} /tmp/arca-aur/
-   cd /tmp/arca-aur && git add PKGBUILD .SRCINFO && git commit -m "Initial import: arca-money-manager-bin" && git push -u origin master
-   ```
-   Setelah itu siapa pun dapat memasang dengan `paru -S arca-money-manager-bin`.
-3. (Opsional) Tambahkan GitHub Secrets `PUBLIC_RELEASES_TOKEN`, `AUR_USERNAME`, dan `AUR_SSH_PRIVATE_KEY` agar rilis berikutnya otomatis menyinkronkan mirror publik dan memperbarui AUR.
+> **Opsional (AUR nanti saat pendaftaran dibuka kembali)**: berkas `packaging/aur/arca-money-manager-bin/{PKGBUILD,.SRCINFO}` dan job auto-publish `AUR_SSH_PRIVATE_KEY` / `AUR_USERNAME` sudah siap dipakai di workflow CI.

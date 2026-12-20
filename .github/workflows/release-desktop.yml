@@ -239,3 +239,158 @@ jobs:
           rm -f "$KEYSTORE" "$ALIGNED"
           ls -lh "$OUT_APK"
           gh release upload "$TAG" "$OUT_APK" --clobber
+
+  publish-arch-and-aur:
+    name: Build Arch Package, Mirror Public & Publish AUR
+    needs: [create-release, build-linux, build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download release assets and compute checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.create-release.outputs.tag }}
+        run: |
+          mkdir -p /tmp/release-assets
+          gh release download "$TAG" -D /tmp/release-assets --clobber
+          ls -lh /tmp/release-assets
+
+          APPVER="${TAG#v}"
+          APPVER="${APPVER%%-*}"
+          PKGVER=$(echo "${TAG#v}" | sed -E 's/-([a-zA-Z]+)\.([0-9]+)/\1\2/g; s/-//g')
+          DEB_FILE="/tmp/release-assets/money-manager_${APPVER}_amd64.deb"
+          DEB_SHA=$(sha256sum "$DEB_FILE" | awk '{print $1}')
+          LIC_SHA=$(sha256sum LICENSE | awk '{print $1}')
+
+          echo "APPVER=$APPVER" >> "$GITHUB_ENV"
+          echo "PKGVER=$PKGVER" >> "$GITHUB_ENV"
+          echo "DEB_SHA=$DEB_SHA" >> "$GITHUB_ENV"
+          echo "LIC_SHA=$LIC_SHA" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+
+      - name: Build Arch Linux package (.pkg.tar.zst)
+        run: |
+          sudo apt-get update && sudo apt-get install -y libarchive-tools zstd
+          PKG_DIR="/tmp/arca-pkgbuild"
+          rm -rf "$PKG_DIR"
+          mkdir -p "$PKG_DIR"
+
+          cat > "$PKG_DIR/PKGBUILD" <<EOF
+          # Maintainer: fathanra-20 <fathanra-20@users.noreply.github.com>
+          pkgname=arca-money-manager-bin
+          pkgver=${PKGVER}
+          _tag=${TAG}
+          _appver=${APPVER}
+          pkgrel=1
+          pkgdesc="Arca Money Manager — pengatur keuangan lintas platform berbasis Tauri v2 + Rust"
+          arch=('x86_64')
+          url="https://github.com/fathanra-20/arca-releases"
+          license=('MIT')
+          depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'dbus' 'hicolor-icon-theme')
+          optdepends=(
+            'gnome-keyring: penyimpanan sesi aman via Secret Service'
+            'kwallet: penyimpanan sesi aman pada KDE Plasma'
+          )
+          provides=('arca-money-manager')
+          conflicts=('arca-money-manager')
+          options=('!strip' '!emptydirs')
+          source=(
+            "\${pkgname}-\${pkgver}.deb::https://github.com/fathanra-20/arca-releases/releases/download/\${_tag}/money-manager_\${_appver}_amd64.deb"
+            "LICENSE-\${pkgver}::https://raw.githubusercontent.com/fathanra-20/arca-releases/main/LICENSE"
+          )
+          noextract=("\${pkgname}-\${pkgver}.deb")
+          sha256sums=(
+            '${DEB_SHA}'
+            '${LIC_SHA}'
+          )
+
+          package() {
+            bsdtar -xOf "\${srcdir}/\${pkgname}-\${pkgver}.deb" 'data.tar.*' | bsdtar -xf - -C "\${pkgdir}"
+            ln -sf money-manager "\${pkgdir}/usr/bin/arca-money-manager"
+            install -Dm644 "\${srcdir}/LICENSE-\${pkgver}" "\${pkgdir}/usr/share/licenses/\${pkgname}/LICENSE"
+          }
+          EOF
+
+          cat > "$PKG_DIR/.SRCINFO" <<EOF
+          pkgbase = arca-money-manager-bin
+          	pkgdesc = Arca Money Manager — pengatur keuangan lintas platform berbasis Tauri v2 + Rust
+          	pkgver = ${PKGVER}
+          	pkgrel = 1
+          	url = https://github.com/fathanra-20/arca-releases
+          	arch = x86_64
+          	license = MIT
+          	depends = webkit2gtk-4.1
+          	depends = gtk3
+          	depends = libsoup3
+          	depends = dbus
+          	depends = hicolor-icon-theme
+          	optdepends = gnome-keyring: penyimpanan sesi aman via Secret Service
+          	optdepends = kwallet: penyimpanan sesi aman pada KDE Plasma
+          	provides = arca-money-manager
+          	conflicts = arca-money-manager
+          	noextract = arca-money-manager-bin-${PKGVER}.deb
+          	options = !strip
+          	options = !emptydirs
+          	source = arca-money-manager-bin-${PKGVER}.deb::https://github.com/fathanra-20/arca-releases/releases/download/${TAG}/money-manager_${APPVER}_amd64.deb
+          	source = LICENSE-${PKGVER}::https://raw.githubusercontent.com/fathanra-20/arca-releases/main/LICENSE
+          	sha256sums = ${DEB_SHA}
+          	sha256sums = ${LIC_SHA}
+
+          pkgname = arca-money-manager-bin
+          EOF
+
+      - name: Mirror release assets and PKGBUILD to public arca-releases repo
+        if: ${{ secrets.PUBLIC_RELEASES_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
+        run: |
+          PUBLIC_REPO="fathanra-20/arca-releases"
+          PRERELEASE_FLAG=""
+          if [[ "$TAG" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          if gh release view "$TAG" -R "$PUBLIC_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" /tmp/release-assets/* -R "$PUBLIC_REPO" --clobber
+          else
+            gh release create "$TAG" /tmp/release-assets/* \
+              -R "$PUBLIC_REPO" \
+              --title "Arca Money Manager $TAG" \
+              --notes "Rilis publik Arca Money Manager (Windows, Linux, Arch/AUR, Android) berbasis **Tauri v2 + Rust**." \
+              $PRERELEASE_FLAG
+          fi
+
+          git clone "https://x-access-token:${GH_TOKEN}@github.com/${PUBLIC_REPO}.git" /tmp/public-repo
+          mkdir -p /tmp/public-repo/aur/arca-money-manager-bin
+          cp /tmp/arca-pkgbuild/PKGBUILD /tmp/arca-pkgbuild/.SRCINFO /tmp/public-repo/aur/arca-money-manager-bin/
+          git -C /tmp/public-repo config user.name "fathanra-20"
+          git -C /tmp/public-repo config user.email "fathanra-20@users.noreply.github.com"
+          git -C /tmp/public-repo add aur/arca-money-manager-bin/PKGBUILD aur/arca-money-manager-bin/.SRCINFO
+          if ! git -C /tmp/public-repo diff --cached --quiet; then
+            git -C /tmp/public-repo commit -m "Update AUR PKGBUILD for $TAG"
+            git -C /tmp/public-repo push origin main
+          fi
+
+      - name: Publish updated PKGBUILD to AUR
+        if: ${{ secrets.AUR_SSH_PRIVATE_KEY != '' && secrets.AUR_USERNAME != '' }}
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_aur
+          chmod 600 ~/.ssh/id_aur
+          ssh-keyscan aur.archlinux.org >> ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_aur -o IdentitiesOnly=yes"
+
+          git clone ssh://aur@aur.archlinux.org/arca-money-manager-bin.git /tmp/aur-repo
+          cp /tmp/arca-pkgbuild/PKGBUILD /tmp/arca-pkgbuild/.SRCINFO /tmp/aur-repo/
+          git -C /tmp/aur-repo config user.name "$AUR_USERNAME"
+          git -C /tmp/aur-repo config user.email "${AUR_USERNAME}@users.noreply.github.com"
+          git -C /tmp/aur-repo add PKGBUILD .SRCINFO
+          if ! git -C /tmp/aur-repo diff --cached --quiet; then
+            git -C /tmp/aur-repo commit -m "Update arca-money-manager-bin to ${PKGVER}"
+            git -C /tmp/aur-repo push origin master
+          fi

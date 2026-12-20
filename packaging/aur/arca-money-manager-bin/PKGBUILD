@@ -1,0 +1,33 @@
+# Maintainer: fathanra-20 <fathanra-20@users.noreply.github.com>
+pkgname=arca-money-manager-bin
+pkgver=0.1.0alpha1
+_tag=v0.1.0-alpha.1
+_appver=0.1.0
+pkgrel=1
+pkgdesc="Arca Money Manager — pengatur keuangan lintas platform berbasis Tauri v2 + Rust"
+arch=('x86_64')
+url="https://github.com/fathanra-20/arca-releases"
+license=('MIT')
+depends=('webkit2gtk-4.1' 'gtk3' 'libsoup3' 'dbus' 'hicolor-icon-theme')
+optdepends=(
+  'gnome-keyring: penyimpanan sesi aman via Secret Service'
+  'kwallet: penyimpanan sesi aman pada KDE Plasma'
+)
+provides=('arca-money-manager')
+conflicts=('arca-money-manager')
+options=('!strip' '!emptydirs')
+source=(
+  "${pkgname}-${pkgver}.deb::https://github.com/fathanra-20/arca-releases/releases/download/${_tag}/money-manager_${_appver}_amd64.deb"
+  "LICENSE-${pkgver}::https://raw.githubusercontent.com/fathanra-20/arca-releases/main/LICENSE"
+)
+noextract=("${pkgname}-${pkgver}.deb")
+sha256sums=(
+  'd50ba11ecfc651a6b05d5423b91f15a63066854e2b88bba17a6cd5ed164a5a9a'
+  '3803b7010c5075fc7a802c3c59438b3453b94703ca007a2d27fad64997a664a6'
+)
+
+package() {
+  bsdtar -xOf "${srcdir}/${pkgname}-${pkgver}.deb" 'data.tar.*' | bsdtar -xf - -C "${pkgdir}"
+  ln -sf money-manager "${pkgdir}/usr/bin/arca-money-manager"
+  install -Dm644 "${srcdir}/LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -1,6 +1,6 @@
 pkgbase = arca-money-manager-bin
 	pkgdesc = Arca Money Manager — pengatur keuangan lintas platform berbasis Tauri v2 + Rust
-	pkgver = 0.1.0alpha1
+	pkgver = 0.1.0alpha2
 	pkgrel = 1
 	url = https://github.com/fathanra-20/arca-releases
 	arch = x86_64
@@ -14,12 +14,12 @@ pkgbase = arca-money-manager-bin
 	optdepends = kwallet: penyimpanan sesi aman pada KDE Plasma
 	provides = arca-money-manager
 	conflicts = arca-money-manager
-	noextract = arca-money-manager-bin-0.1.0alpha1.deb
+	noextract = arca-money-manager-bin-0.1.0alpha2.deb
 	options = !strip
 	options = !emptydirs
-	source = arca-money-manager-bin-0.1.0alpha1.deb::https://github.com/fathanra-20/arca-releases/releases/download/v0.1.0-alpha.1/money-manager_0.1.0_amd64.deb
-	source = LICENSE-0.1.0alpha1::https://raw.githubusercontent.com/fathanra-20/arca-releases/main/LICENSE
-	sha256sums = d50ba11ecfc651a6b05d5423b91f15a63066854e2b88bba17a6cd5ed164a5a9a
+	source = arca-money-manager-bin-0.1.0alpha2.deb::https://github.com/fathanra-20/arca-releases/releases/download/v0.1.0-alpha.2/money-manager_0.1.0_amd64.deb
+	source = LICENSE-0.1.0alpha2::https://raw.githubusercontent.com/fathanra-20/arca-releases/main/LICENSE
+	sha256sums = 466d9733ea0635dfb57133cf16de40f65dad03fbf77b82fabb6922e41561eabc
 	sha256sums = 3803b7010c5075fc7a802c3c59438b3453b94703ca007a2d27fad64997a664a6
 
 pkgname = arca-money-manager-bin

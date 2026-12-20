@@ -342,10 +342,14 @@ jobs:
           EOF
 
       - name: Mirror release assets, PKGBUILD, and pacman repo (gh-pages) to public arca-releases
-        if: ${{ secrets.PUBLIC_RELEASES_TOKEN != '' }}
         env:
           GH_TOKEN: ${{ secrets.PUBLIC_RELEASES_TOKEN }}
+          PRIVATE_GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "PUBLIC_RELEASES_TOKEN not configured; skipping automated public mirror."
+            exit 0
+          fi
           PUBLIC_REPO="fathanra-20/arca-releases"
           PRERELEASE_FLAG=""
           if [[ "$TAG" == *-* ]]; then
@@ -366,7 +370,7 @@ jobs:
           "
           ARCH_PKG=$(ls /tmp/arch-build/arca-money-manager-bin-*.pkg.tar.zst | head -n 1)
           cp "$ARCH_PKG" /tmp/release-assets/
-          gh release upload "$TAG" "$ARCH_PKG" --clobber
+          GH_TOKEN="$PRIVATE_GH_TOKEN" gh release upload "$TAG" "$ARCH_PKG" --clobber
 
           if gh release view "$TAG" -R "$PUBLIC_REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" /tmp/release-assets/* -R "$PUBLIC_REPO" --clobber
@@ -410,11 +414,14 @@ jobs:
           fi
 
       - name: Publish updated PKGBUILD to AUR
-        if: ${{ secrets.AUR_SSH_PRIVATE_KEY != '' && secrets.AUR_USERNAME != '' }}
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           AUR_USERNAME: ${{ secrets.AUR_USERNAME }}
         run: |
+          if [ -z "${AUR_SSH_PRIVATE_KEY:-}" ] || [ -z "${AUR_USERNAME:-}" ]; then
+            echo "AUR secrets not configured; skipping AUR publish."
+            exit 0
+          fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/id_aur

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pencil, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Pencil, RotateCcw, Search, Trash2 } from "lucide-react";
 import {
   filterTransactions,
   type DashboardTransaction,
@@ -37,7 +37,7 @@ export function TransactionsView({
   isLoading,
   focusSearchTrigger,
   formatRupiah,
-  onAdd,
+  onAdd: _onAdd,
   onEdit,
   onDelete,
 }: TransactionsViewProps) {
@@ -92,8 +92,8 @@ export function TransactionsView({
             />
           </div>
 
-          <div className="filter-top-actions">
-            {hasActiveFilter && (
+          {hasActiveFilter && (
+            <div className="filter-top-actions">
               <button
                 type="button"
                 className="auth-secondary-button"
@@ -102,12 +102,8 @@ export function TransactionsView({
                 <RotateCcw size={14} aria-hidden="true" />
                 <span>Reset filter</span>
               </button>
-            )}
-            <button type="button" className="add-button" onClick={onAdd}>
-              <Plus size={16} aria-hidden="true" />
-              <span>Tambah transaksi</span>
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
         <div className="filter-controls-grid">

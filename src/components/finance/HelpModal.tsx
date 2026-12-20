@@ -69,33 +69,35 @@ export function HelpModal({ isOpen, onClose }: HelpModalProps) {
           </button>
         </div>
 
-        <section className="help-section">
-          <h3>Pintasan Keyboard</h3>
-          <ul className="shortcut-list">
-            {SHORTCUTS.map((item) => (
-              <li key={item.keys}>
-                <span>{item.label}</span>
-                <kbd className="kbd-chip">{item.keys}</kbd>
-              </li>
-            ))}
-          </ul>
-          <p className="help-note">
-            Pintasan otomatis nonaktif saat Anda sedang mengetik di kolom input
-            atau membuka dialog formulir.
-          </p>
-        </section>
+        <div className="help-sections">
+          <section className="help-section help-section--shortcuts">
+            <h3>Pintasan Keyboard</h3>
+            <ul className="shortcut-list">
+              {SHORTCUTS.map((item) => (
+                <li key={item.keys}>
+                  <span>{item.label}</span>
+                  <kbd className="kbd-chip">{item.keys}</kbd>
+                </li>
+              ))}
+            </ul>
+            <p className="help-note">
+              Pintasan otomatis nonaktif saat Anda sedang mengetik di kolom input
+              atau membuka dialog formulir.
+            </p>
+          </section>
 
-        <section className="help-section">
-          <h3>Panduan Cepat</h3>
-          <div className="help-guide-grid">
-            {QUICK_GUIDES.map((guide) => (
-              <div className="help-guide-card" key={guide.title}>
-                <strong>{guide.title}</strong>
-                <p>{guide.description}</p>
-              </div>
-            ))}
-          </div>
-        </section>
+          <section className="help-section help-section--guides">
+            <h3>Panduan Cepat</h3>
+            <div className="help-guide-grid">
+              {QUICK_GUIDES.map((guide) => (
+                <div className="help-guide-card" key={guide.title}>
+                  <strong>{guide.title}</strong>
+                  <p>{guide.description}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   );

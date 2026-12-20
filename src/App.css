@@ -1,92 +1,159 @@
 /* ============================================================================
-   Arca Money Manager — "Alabaster & Obsidian Ledger" Design System
-   Light mode (Alabaster Ledger) + Dark mode (Obsidian Ledger)
-   Restrained private-banking aesthetic with crisp typography & tabular numbers
+   Arca Money Manager — "Arca Liquid Glass" Design System (from DESIGN.md)
+   Dual-theme: Alabaster Liquid Glass (Light) + Obsidian Liquid Glass (Dark)
+   Layered translucent glass + aurora fluid mesh + specular rims + tabular nums
    ============================================================================ */
 
 :root {
   color-scheme: light;
-  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Avenir,
-    Helvetica, Arial, sans-serif;
+  font-family: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Inter",
+    "Segoe UI", Helvetica, Arial, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  /* Core Surfaces */
-  --bg-canvas: #f5f3ee;
-  --bg-surface: #ffffff;
-  --bg-surface-hover: #fbfaf7;
-  --bg-elevated: #ffffff;
-  --bg-subtle: #eeeae1;
-  --bg-input: #ffffff;
-  --bg-glass: rgba(255, 255, 255, 0.82);
-  --bg-backdrop: rgba(17, 20, 27, 0.42);
+  /* Core Surfaces — Alabaster Liquid Glass */
+  --bg-canvas: #f4f6fa;
+  --bg-canvas-gradient: linear-gradient(
+    145deg,
+    #e8f0ff 0%,
+    #f4f8ff 36%,
+    #e2f6ff 70%,
+    #ede9fe 100%
+  );
+  --bg-surface: rgba(255, 255, 255, 0.72);
+  --bg-surface-solid: #ffffff;
+  --bg-surface-hover: rgba(255, 255, 255, 0.86);
+  --bg-elevated: rgba(255, 255, 255, 0.86);
+  --bg-subtle: rgba(236, 237, 247, 0.7);
+  --bg-input: rgba(255, 255, 255, 0.76);
+  --bg-glass: rgba(255, 255, 255, 0.56);
+  --bg-glass-dock: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.42) 100%
+  );
+  --bg-backdrop: rgba(15, 23, 42, 0.34);
 
-  /* Borders */
-  --line: #e6e1d7;
-  --line-subtle: #efeae0;
-  --line-strong: #d2cbc0;
-  --inner-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  /* Specular Glass Borders & Rims */
+  --line: rgba(255, 255, 255, 0.65);
+  --line-subtle: rgba(15, 23, 42, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.88);
+  --line-outline: rgba(15, 23, 42, 0.11);
+  --inner-sheen: inset 1px 1px 0 rgba(255, 255, 255, 0.92),
+    inset -1px -1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 0 18px rgba(59, 130, 246, 0.06);
+  --glass-blur: blur(22px) saturate(190%) contrast(1.03);
+  --glass-blur-dock: blur(24px) saturate(210%);
 
   /* Typography */
-  --ink: #15181e;
-  --ink-secondary: #3f4552;
-  --muted: #6f7582;
+  --font-display: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter",
+    sans-serif;
+  --font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, monospace;
+  --ink: #191c22;
+  --ink-secondary: #384152;
+  --muted: #5b6474;
 
   /* Accent (Cobalt Sapphire) */
   --blue: #2352c4;
   --blue-hover: #1b43a5;
-  --blue-soft: #ebf0fc;
-  --blue-border: #c5d4f7;
-  --blue-ink: #1d44a6;
+  --blue-soft: rgba(219, 225, 255, 0.72);
+  --blue-border: rgba(35, 82, 196, 0.24);
+  --blue-ink: #163a96;
 
   /* Semantic Status */
-  --mint: #dcefe6;
-  --green: #1f845a;
-  --green-soft: #eaf6f0;
-  --green-border: #bce2cf;
-  --green-ink: #1a6948;
+  --mint: rgba(16, 185, 129, 0.16);
+  --green: #047857;
+  --green-soft: rgba(209, 250, 229, 0.72);
+  --green-border: rgba(4, 120, 87, 0.24);
+  --green-ink: #065f46;
 
-  --red: #c94f35;
-  --red-hover: #ae3f27;
-  --red-soft: #fdf0ed;
-  --red-border: #f0c9bf;
-  --red-ink: #9d3720;
+  --red: #dc2626;
+  --red-hover: #b91c1c;
+  --red-soft: rgba(255, 218, 214, 0.72);
+  --red-border: rgba(186, 26, 26, 0.24);
+  --red-ink: #93000a;
 
-  --amber: #c97a16;
-  --amber-soft: #fdf5e6;
-  --amber-border: #efd7a8;
-  --amber-ink: #86520e;
+  --amber: #d97706;
+  --amber-soft: rgba(254, 243, 199, 0.76);
+  --amber-border: rgba(180, 83, 9, 0.26);
+  --amber-ink: #78350f;
 
-  /* Hero Balance Card & Auth Brand Panel */
-  --hero-bg: linear-gradient(148deg, #1d2432 0%, #11151f 100%);
-  --hero-border: rgba(255, 255, 255, 0.08);
-  --hero-ink: #f6f7fa;
-  --hero-muted: #b6bfd0;
-  --hero-sub: #8d97aa;
+  /* Hero Balance Card & Auth Brand Panel — Glass Hero */
+  --hero-bg: linear-gradient(
+    135deg,
+    rgba(15, 32, 82, 0.88) 0%,
+    rgba(29, 78, 216, 0.74) 52%,
+    rgba(8, 145, 178, 0.78) 100%
+  );
+  --hero-border: rgba(255, 255, 255, 0.36);
+  --hero-ink: #f9fafb;
+  --hero-muted: #dbeafe;
+  --hero-sub: #cbd5e1;
 
-  /* Primary Button */
-  --btn-primary-bg: #15181e;
-  --btn-primary-hover: #252b36;
+  /* Primary CTA — Glass Jelly Cobalt */
+  --btn-primary-bg: linear-gradient(
+    180deg,
+    rgba(37, 99, 235, 0.9) 0%,
+    rgba(29, 78, 216, 0.88) 100%
+  );
+  --btn-primary-hover: linear-gradient(
+    180deg,
+    rgba(59, 130, 246, 0.96) 0%,
+    rgba(35, 82, 196, 0.94) 100%
+  );
   --btn-primary-ink: #ffffff;
 
+  /* 3D Refractive Glass Droplet & FAB */
+  --droplet-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.74) 0%,
+    rgba(219, 234, 254, 0.36) 100%
+  );
+  --droplet-border: rgba(255, 255, 255, 0.88);
+  --droplet-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.98),
+    inset 0 -1.5px 2px rgba(35, 82, 196, 0.18),
+    0 6px 16px -4px rgba(35, 82, 196, 0.22);
+  --fab-bg: radial-gradient(
+    circle at 30% 25%,
+    rgba(255, 255, 255, 0.88) 0%,
+    rgba(91, 140, 255, 0.78) 42%,
+    rgba(35, 82, 196, 0.82) 78%,
+    rgba(6, 182, 212, 0.65) 100%
+  );
+  --fab-border: rgba(255, 255, 255, 0.85);
+  --fab-shadow: inset 0 3px 4px rgba(255, 255, 255, 0.95),
+    inset 0 -3px 6px rgba(6, 182, 212, 0.45),
+    0 12px 28px -4px rgba(35, 82, 196, 0.48);
+
   /* Shadows */
-  --shadow-card: 0 1px 2px rgba(21, 24, 30, 0.04),
-    0 4px 14px rgba(21, 24, 30, 0.025);
-  --shadow-card-hover: 0 2px 6px rgba(21, 24, 30, 0.06),
-    0 12px 28px rgba(21, 24, 30, 0.05);
-  --shadow-hero: 0 14px 32px rgba(17, 21, 31, 0.22);
-  --shadow-btn: 0 6px 16px rgba(21, 24, 30, 0.14);
-  --shadow-modal: 0 28px 72px rgba(12, 15, 22, 0.28);
-  --shadow-seg: 0 1px 3px rgba(21, 24, 30, 0.1);
+  --shadow-card: 0 12px 32px -10px rgba(15, 23, 42, 0.1),
+    0 0 0 0.5px rgba(15, 23, 42, 0.08);
+  --shadow-card-hover: 0 18px 40px -10px rgba(15, 23, 42, 0.14),
+    0 0 0 0.5px rgba(35, 82, 196, 0.2);
+  --shadow-hero: 0 20px 48px -12px rgba(15, 23, 42, 0.32),
+    inset 1.5px 1.5px 1.5px rgba(255, 255, 255, 0.58),
+    inset -1.5px -1.5px 2px rgba(56, 189, 248, 0.28);
+  --shadow-btn: 0 10px 24px -6px rgba(35, 82, 196, 0.42),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.55);
+  --shadow-modal: 0 28px 72px -12px rgba(15, 23, 42, 0.28),
+    0 0 0 0.5px rgba(15, 23, 42, 0.08);
+  --shadow-seg: 0 4px 12px -2px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95);
+
+  /* Aurora Ambient Orbs */
+  --orb-1: rgba(59, 130, 246, 0.32);
+  --orb-2: rgba(34, 211, 238, 0.34);
+  --orb-3: rgba(139, 92, 246, 0.22);
+  --orb-4: rgba(16, 185, 129, 0.18);
 
   /* Focus Ring */
-  --focus-ring: 0 0 0 3px rgba(35, 82, 196, 0.18);
+  --focus-ring: 0 0 0 3px rgba(35, 82, 196, 0.24);
 
   /* Scrollbar */
-  --scrollbar-thumb: rgba(21, 24, 30, 0.16);
-  --scrollbar-thumb-hover: rgba(21, 24, 30, 0.28);
+  --scrollbar-thumb: rgba(15, 23, 42, 0.16);
+  --scrollbar-thumb-hover: rgba(15, 23, 42, 0.28);
 
   /* Safe-area insets (Android WebView fallback when env() reports 0px) */
   --safe-top: env(safe-area-inset-top, 0px);
@@ -101,80 +168,142 @@
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  /* Core Surfaces — Layered Obsidian */
-  --bg-canvas: #0b0d12;
-  --bg-surface: #121620;
-  --bg-surface-hover: #171c28;
-  --bg-elevated: #181e2b;
-  --bg-subtle: #1c2230;
-  --bg-input: #0e121a;
-  --bg-glass: rgba(15, 18, 25, 0.8);
-  --bg-backdrop: rgba(4, 6, 10, 0.68);
+  /* Core Surfaces — Obsidian Liquid Glass */
+  --bg-canvas: #090c12;
+  --bg-canvas-gradient: linear-gradient(
+    145deg,
+    #050814 0%,
+    #090c12 45%,
+    #0c1222 100%
+  );
+  --bg-surface: rgba(20, 25, 36, 0.64);
+  --bg-surface-solid: #121722;
+  --bg-surface-hover: rgba(30, 38, 54, 0.72);
+  --bg-elevated: rgba(22, 28, 41, 0.86);
+  --bg-subtle: rgba(39, 48, 66, 0.48);
+  --bg-input: rgba(13, 17, 26, 0.72);
+  --bg-glass: rgba(15, 20, 30, 0.56);
+  --bg-glass-dock: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(16, 22, 34, 0.62) 100%
+  );
+  --bg-backdrop: rgba(3, 5, 10, 0.66);
 
-  /* Borders */
-  --line: rgba(255, 255, 255, 0.08);
-  --line-subtle: rgba(255, 255, 255, 0.055);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --inner-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  /* Specular Glass Borders & Rims */
+  --line: rgba(255, 255, 255, 0.14);
+  --line-subtle: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.24);
+  --line-outline: rgba(255, 255, 255, 0.14);
+  --inner-sheen: inset 1px 1px 0 rgba(255, 255, 255, 0.22),
+    inset -1px -1px 1px rgba(255, 255, 255, 0.07),
+    inset 0 0 22px rgba(91, 140, 255, 0.08);
+  --glass-blur: blur(24px) saturate(190%) brightness(1.06);
+  --glass-blur-dock: blur(24px) saturate(210%);
 
-  /* Typography */
-  --ink: #f1f4f9;
-  --ink-secondary: #c1c8d6;
-  --muted: #8b95a8;
+  /* Typography (high-contrast screen tokens from tailwind.config.js) */
+  --ink: #f1f5f9;
+  --ink-secondary: #d4dce8;
+  --muted: #9aa7bd;
 
-  /* Accent (Luminous Sapphire) */
-  --blue: #6b95ff;
-  --blue-hover: #83a7ff;
-  --blue-soft: rgba(107, 149, 255, 0.13);
-  --blue-border: rgba(107, 149, 255, 0.28);
-  --blue-ink: #a2beff;
+  /* Accent (Luminous Blue / Sky High-Contrast) */
+  --blue: #93c5fd;
+  --blue-hover: #bfdbfe;
+  --blue-soft: rgba(91, 140, 255, 0.2);
+  --blue-border: rgba(147, 197, 253, 0.38);
+  --blue-ink: #dbeafe;
 
   /* Semantic Status */
-  --mint: rgba(62, 209, 147, 0.14);
-  --green: #3ed193;
-  --green-soft: rgba(62, 209, 147, 0.11);
-  --green-border: rgba(62, 209, 147, 0.26);
-  --green-ink: #6ee2b0;
+  --mint: rgba(52, 211, 153, 0.18);
+  --green: #6ee7b7;
+  --green-soft: rgba(6, 55, 41, 0.72);
+  --green-border: rgba(52, 211, 153, 0.34);
+  --green-ink: #a7f3d0;
 
-  --red: #f07a62;
-  --red-hover: #e56147;
-  --red-soft: rgba(240, 122, 98, 0.12);
-  --red-border: rgba(240, 122, 98, 0.28);
-  --red-ink: #f69f8c;
+  --red: #f87171;
+  --red-hover: #ef4444;
+  --red-soft: rgba(69, 18, 22, 0.76);
+  --red-border: rgba(248, 113, 113, 0.36);
+  --red-ink: #fca5a5;
 
-  --amber: #f0b354;
-  --amber-soft: rgba(240, 179, 84, 0.11);
-  --amber-border: rgba(240, 179, 84, 0.28);
-  --amber-ink: #f6cb82;
+  --amber: #fbbf24;
+  --amber-soft: rgba(59, 40, 6, 0.76);
+  --amber-border: rgba(251, 191, 36, 0.34);
+  --amber-ink: #fde68a;
 
-  /* Hero Balance Card & Auth Brand Panel */
-  --hero-bg: linear-gradient(150deg, #1b2232 0%, #0f131c 100%);
-  --hero-border: rgba(255, 255, 255, 0.1);
-  --hero-ink: #f7f9fc;
-  --hero-muted: #b3bdd0;
-  --hero-sub: #7e899f;
+  /* Hero Balance Card — Glass Hero Dark */
+  --hero-bg: linear-gradient(
+    135deg,
+    rgba(37, 99, 235, 0.34) 0%,
+    rgba(15, 23, 42, 0.62) 55%,
+    rgba(6, 182, 212, 0.26) 100%
+  );
+  --hero-border: rgba(147, 197, 253, 0.36);
+  --hero-ink: #f8fafc;
+  --hero-muted: #cbd5e1;
+  --hero-sub: #94a3b8;
 
-  /* Primary Button — crisp alabaster contrast on obsidian */
-  --btn-primary-bg: #eef2f8;
-  --btn-primary-hover: #ffffff;
-  --btn-primary-ink: #0f131b;
+  /* Primary CTA — Glass Jelly Cobalt-Sky */
+  --btn-primary-bg: linear-gradient(
+    180deg,
+    rgba(96, 165, 250, 0.88) 0%,
+    rgba(37, 99, 235, 0.86) 100%
+  );
+  --btn-primary-hover: linear-gradient(
+    180deg,
+    rgba(120, 182, 255, 0.95) 0%,
+    rgba(59, 130, 246, 0.92) 100%
+  );
+  --btn-primary-ink: #ffffff;
+
+  /* 3D Refractive Glass Droplet & FAB */
+  --droplet-bg: linear-gradient(
+    180deg,
+    rgba(91, 140, 255, 0.38) 0%,
+    rgba(37, 99, 235, 0.18) 100%
+  );
+  --droplet-border: rgba(147, 197, 253, 0.52);
+  --droplet-shadow: inset 0 1.5px 1px rgba(255, 255, 255, 0.58),
+    inset 0 -1.5px 2px rgba(56, 189, 248, 0.3),
+    0 6px 18px -4px rgba(37, 99, 235, 0.45);
+  --fab-bg: radial-gradient(
+    circle at 30% 25%,
+    rgba(255, 255, 255, 0.75) 0%,
+    rgba(91, 140, 255, 0.55) 45%,
+    rgba(6, 182, 212, 0.45) 80%,
+    rgba(168, 85, 247, 0.35) 100%
+  );
+  --fab-border: rgba(191, 219, 254, 0.72);
+  --fab-shadow: inset 0 3px 4px rgba(255, 255, 255, 0.88),
+    inset 0 -3px 6px rgba(6, 182, 212, 0.48),
+    0 12px 28px -4px rgba(37, 99, 235, 0.58);
 
   /* Shadows */
-  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35),
-    0 6px 20px rgba(0, 0, 0, 0.22);
-  --shadow-card-hover: 0 4px 12px rgba(0, 0, 0, 0.45),
-    0 14px 32px rgba(0, 0, 0, 0.3);
-  --shadow-hero: 0 16px 38px rgba(0, 0, 0, 0.55);
-  --shadow-btn: 0 8px 20px rgba(0, 0, 0, 0.42);
-  --shadow-modal: 0 32px 84px rgba(0, 0, 0, 0.68);
-  --shadow-seg: 0 1px 4px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 16px 40px -10px rgba(0, 0, 0, 0.56),
+    0 0 0 0.5px rgba(0, 0, 0, 0.45);
+  --shadow-card-hover: 0 22px 48px -10px rgba(0, 0, 0, 0.66),
+    0 0 0 0.5px rgba(147, 197, 253, 0.28);
+  --shadow-hero: 0 22px 50px -12px rgba(0, 0, 0, 0.72),
+    inset 1.5px 1.5px 1.5px rgba(255, 255, 255, 0.44),
+    inset -1.5px -1.5px 2px rgba(56, 189, 248, 0.24);
+  --shadow-btn: 0 10px 26px -6px rgba(37, 99, 235, 0.5),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.6);
+  --shadow-modal: 0 32px 84px -12px rgba(0, 0, 0, 0.72);
+  --shadow-seg: 0 4px 12px -2px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+
+  /* Aurora Ambient Orbs */
+  --orb-1: rgba(37, 99, 235, 0.4);
+  --orb-2: rgba(6, 182, 212, 0.28);
+  --orb-3: rgba(147, 51, 234, 0.26);
+  --orb-4: rgba(79, 70, 229, 0.26);
 
   /* Focus Ring */
-  --focus-ring: 0 0 0 3px rgba(107, 149, 255, 0.26);
+  --focus-ring: 0 0 0 3px rgba(147, 197, 253, 0.3);
 
   /* Scrollbar */
-  --scrollbar-thumb: rgba(255, 255, 255, 0.14);
-  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.24);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
 }
 
 /* Base Reset & Transitions */
@@ -252,24 +381,76 @@ textarea:focus-visible {
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-/* Shell & Sidebar */
+/* Living Aurora / Fluid Mesh Backdrop */
+.aurora-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background: var(--bg-canvas-gradient);
+  transition: background 240ms ease;
+}
+.aurora-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(88px);
+  will-change: transform;
+}
+.aurora-orb--1 {
+  top: -120px;
+  left: -96px;
+  width: 680px;
+  height: 540px;
+  background: var(--orb-1);
+}
+.aurora-orb--2 {
+  top: 64px;
+  right: -8%;
+  width: 580px;
+  height: 520px;
+  background: var(--orb-2);
+}
+.aurora-orb--3 {
+  bottom: -12%;
+  left: 22%;
+  width: 640px;
+  height: 520px;
+  background: var(--orb-3);
+}
+.aurora-orb--4 {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 520px;
+  height: 420px;
+  background: var(--orb-4);
+}
+
+/* Shell & Floating Glass Sidebar */
 .app-shell {
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
-  background: var(--bg-canvas);
+  background: transparent;
 }
 
 .sidebar {
   position: fixed;
-  inset: 0 auto 0 0;
+  inset: 14px auto 14px 14px;
   z-index: 30;
-  width: 242px;
+  width: 248px;
   display: flex;
   flex-direction: column;
-  padding: 24px 16px 18px;
+  padding: 20px 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
   background: var(--bg-surface);
-  border-right: 1px solid var(--line);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-card), var(--inner-sheen);
   transition: background-color 220ms ease, border-color 220ms ease,
-    transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 
 .brand {
@@ -278,10 +459,10 @@ textarea:focus-visible {
   align-items: center;
   gap: 11px;
   padding: 0 10px;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 24px;
+  font-family: var(--font-display);
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.5px;
+  letter-spacing: -0.025em;
   color: var(--ink);
 }
 
@@ -337,8 +518,9 @@ textarea:focus-visible {
 }
 .nav-item--active {
   color: var(--blue);
-  background: var(--blue-soft);
-  border-color: var(--blue-border);
+  background: var(--droplet-bg);
+  border-color: var(--droplet-border);
+  box-shadow: var(--droplet-shadow);
   font-weight: 700;
 }
 .nav-item--active::before {
@@ -412,7 +594,7 @@ textarea:focus-visible {
   justify-content: center;
   gap: 8px;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 9999px;
   background: var(--bg-surface);
   color: var(--ink-secondary);
   font-size: 12px;
@@ -428,9 +610,11 @@ textarea:focus-visible {
 
 /* Main Content & Frosted Sticky Topbar */
 .main-content {
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
-  margin-left: 242px;
-  background: var(--bg-canvas);
+  margin-left: 276px;
+  background: transparent;
   transition: background-color 220ms ease;
 }
 
@@ -438,26 +622,27 @@ textarea:focus-visible {
   position: sticky;
   top: 0;
   z-index: 15;
-  height: 88px;
+  height: 82px;
   display: flex;
   align-items: center;
-  padding: 0 38px;
+  padding: 0 32px;
   background: var(--bg-glass);
   border-bottom: 1px solid var(--line);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 -1px 0 var(--line-subtle);
   transition: background-color 220ms ease, border-color 220ms ease;
 }
 .topbar-title-wrap {
   min-width: 0;
 }
 .topbar h1 {
-  margin: 3px 0 0;
-  font-family: Georgia, "Times New Roman", serif;
-  font-size: 26px;
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 24px;
   font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.4px;
+  line-height: 1.18;
+  letter-spacing: -0.025em;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -594,19 +779,23 @@ textarea:focus-visible {
 
 .bottom-navbar {
   position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  left: 12px;
+  right: 12px;
+  bottom: calc(10px + var(--safe-bottom));
   z-index: 35;
+  max-width: 520px;
+  margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) 62px repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 58px repeat(2, minmax(0, 1fr));
   align-items: center;
   gap: 2px;
-  padding: 6px 8px calc(8px + var(--safe-bottom));
-  background: var(--bg-glass);
-  border-top: 1px solid var(--line);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  padding: 6px 8px;
+  border-radius: 9999px;
+  background: var(--bg-glass-dock);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-card), var(--inner-sheen);
+  backdrop-filter: var(--glass-blur-dock);
+  -webkit-backdrop-filter: var(--glass-blur-dock);
   transition: background-color 220ms ease, border-color 220ms ease;
 }
 .bottom-nav-fab-slot {
@@ -615,26 +804,25 @@ textarea:focus-visible {
   justify-content: center;
 }
 .bottom-nav-fab {
-  width: 48px;
-  height: 48px;
-  border: 0;
-  border-radius: 16px;
+  width: 46px;
+  height: 46px;
+  border: 1px solid var(--fab-border);
+  border-radius: 9999px;
   display: grid;
   place-items: center;
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-ink);
-  box-shadow: var(--shadow-btn), 0 0 0 4px var(--bg-canvas);
-  transform: translateY(-10px);
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 150ms ease, box-shadow 180ms ease;
+  background: var(--fab-bg);
+  color: #ffffff;
+  box-shadow: var(--fab-shadow);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1),
+    filter 140ms ease, box-shadow 180ms ease;
   -webkit-tap-highlight-color: transparent;
 }
 .bottom-nav-fab:hover {
-  background: var(--btn-primary-hover);
-  transform: translateY(-11px);
+  filter: brightness(1.06);
+  transform: translateY(-1px);
 }
 .bottom-nav-fab:active {
-  transform: translateY(-8px) scale(0.95);
+  transform: scale(0.94);
 }
 .bottom-nav-item {
   position: relative;
@@ -679,8 +867,9 @@ textarea:focus-visible {
   color: var(--blue);
 }
 .bottom-nav-item--active .bottom-nav-icon-pill {
-  background: var(--blue-soft);
-  box-shadow: inset 0 0 0 1px var(--blue-border);
+  background: var(--droplet-bg);
+  border: 1px solid var(--droplet-border);
+  box-shadow: var(--droplet-shadow);
   color: var(--blue);
 }
 
@@ -707,8 +896,10 @@ textarea:focus-visible {
   gap: 11px;
   padding: 14px;
   border: 1px solid var(--line-strong);
-  border-radius: 18px;
-  background: var(--bg-surface);
+  border-radius: 22px;
+  background: var(--bg-elevated);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-modal), var(--inner-sheen);
   transform-origin: top right;
   animation: arca-profile-menu-in 170ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -785,7 +976,7 @@ textarea:focus-visible {
   justify-content: center;
   gap: 8px;
   border: 1px solid var(--red-border);
-  border-radius: 10px;
+  border-radius: 9999px;
   background: var(--red-soft);
   color: var(--red-ink);
   font-size: 12.5px;
@@ -800,18 +991,27 @@ textarea:focus-visible {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.bottom-sheet-list--single {
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.nav-badge--inline {
+  position: static;
+  margin-left: auto;
+  flex: 0 0 auto;
+}
 .bottom-sheet-item {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 11px 10px;
+  border-radius: 14px;
+  padding: 10px 12px;
   background: var(--bg-subtle);
   color: var(--ink);
   text-align: left;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 .bottom-sheet-item:active {
   transform: scale(0.985);
@@ -838,25 +1038,23 @@ textarea:focus-visible {
   color: var(--blue);
 }
 .bottom-sheet-copy {
+  flex: 1 1 auto;
   min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 .bottom-sheet-copy strong {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1.25;
 }
 .bottom-sheet-copy small {
-  font-size: 10.5px;
+  font-size: 11.5px;
   color: var(--muted);
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
 }
-.bottom-sheet-item .nav-badge {
+.bottom-sheet-item .nav-badge:not(.nav-badge--inline) {
   position: absolute;
   top: 7px;
   right: 7px;
@@ -871,8 +1069,8 @@ textarea:focus-visible {
   justify-content: center;
   gap: 8px;
   border: 0;
-  border-radius: 9px;
-  padding: 0 16px;
+  border-radius: 9999px;
+  padding: 0 18px;
   background: var(--btn-primary-bg);
   color: var(--btn-primary-ink);
   font-size: 13px;
@@ -915,12 +1113,13 @@ textarea:focus-visible {
   overflow: hidden;
   min-height: 162px;
   padding: 24px 26px;
-  border-radius: 14px;
+  border-radius: 24px;
   border: 1px solid var(--hero-border);
   background: var(--hero-bg);
+  backdrop-filter: blur(28px) saturate(210%);
+  -webkit-backdrop-filter: blur(28px) saturate(210%);
   color: var(--hero-ink);
-  box-shadow: var(--shadow-hero),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow: var(--shadow-hero);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -971,7 +1170,8 @@ textarea:focus-visible {
   position: relative;
   display: block;
   margin-top: 16px;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: clamp(28px, 2.5vw, 38px);
   font-weight: 700;
   letter-spacing: -1px;
@@ -1009,8 +1209,10 @@ textarea:focus-visible {
   gap: 14px;
   padding: 24px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 22px;
   background: var(--bg-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-card), var(--inner-sheen);
   transition: border-color 160ms ease, box-shadow 160ms ease,
     transform 160ms ease, background-color 220ms ease;
@@ -1045,7 +1247,8 @@ textarea:focus-visible {
 }
 .metric-card strong {
   display: block;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: clamp(19px, 1.8vw, 25px);
   color: var(--ink);
   letter-spacing: -0.4px;
@@ -1066,8 +1269,10 @@ textarea:focus-visible {
 
 .panel {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 22px;
   background: var(--bg-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow-card), var(--inner-sheen);
   transition: background-color 220ms ease, border-color 220ms ease;
 }
@@ -1088,7 +1293,8 @@ textarea:focus-visible {
 }
 .panel-heading h2 {
   margin: 3px 0 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 19px;
   color: var(--ink);
 }
@@ -1103,7 +1309,8 @@ textarea:focus-visible {
   margin-top: 46px;
 }
 .budget-amount strong {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 28px;
   color: var(--ink);
 }
@@ -1281,10 +1488,12 @@ textarea:focus-visible {
   width: min(460px, 100%);
   max-height: calc(100vh - 32px - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
   padding: 24px;
   background: var(--bg-elevated);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
   color: var(--ink);
   box-shadow: var(--shadow-modal), var(--inner-sheen);
   animation: arca-modal-in 190ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1300,7 +1509,8 @@ textarea:focus-visible {
 }
 .modal-heading h2 {
   margin: 3px 0 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 21px;
   color: var(--ink);
 }
@@ -1335,18 +1545,19 @@ textarea:focus-visible {
   display: grid;
   place-items: center;
   border: 1px solid var(--line);
-  border-radius: 9px;
+  border-radius: 9999px;
   background: var(--bg-input);
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
   transition: background-color 140ms ease, border-color 140ms ease,
-    color 140ms ease;
+    color 140ms ease, box-shadow 140ms ease;
 }
 .type-picker input:checked + span {
-  border-color: var(--btn-primary-bg);
-  background: var(--btn-primary-bg);
-  color: var(--btn-primary-ink);
+  border-color: var(--droplet-border);
+  background: var(--droplet-bg);
+  color: var(--blue);
+  box-shadow: var(--droplet-shadow);
 }
 .type-picker input:focus-visible + span {
   box-shadow: var(--focus-ring);
@@ -1415,13 +1626,15 @@ textarea:focus-visible {
 }
 
 .app-loading {
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 12px;
-  background: var(--bg-canvas);
+  background: transparent;
   color: var(--muted);
   font-size: 13px;
 }
@@ -1429,12 +1642,14 @@ textarea:focus-visible {
   margin: 0;
 }
 
-/* Auth Shell — Architectural Ledger Split Screen */
+/* Auth Shell — Architectural Liquid Glass Split Screen */
 .auth-shell {
+  position: relative;
+  z-index: 1;
   min-height: 100vh;
   display: grid;
   grid-template-columns: minmax(360px, 1.05fr) minmax(380px, 1fr);
-  background: var(--bg-canvas);
+  background: transparent;
 }
 .auth-brand-panel {
   position: relative;
@@ -1444,6 +1659,8 @@ textarea:focus-visible {
   justify-content: space-between;
   padding: 44px 52px;
   background: var(--hero-bg);
+  backdrop-filter: blur(28px) saturate(210%);
+  -webkit-backdrop-filter: blur(28px) saturate(210%);
   color: var(--hero-ink);
   border-right: 1px solid var(--hero-border);
 }
@@ -1486,7 +1703,8 @@ textarea:focus-visible {
 }
 .auth-editorial h2 {
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: clamp(28px, 3vw, 40px);
   line-height: 1.18;
   letter-spacing: -0.6px;
@@ -1531,7 +1749,7 @@ textarea:focus-visible {
   display: grid;
   place-items: center;
   padding: 48px 28px;
-  background: var(--bg-canvas);
+  background: transparent;
 }
 .auth-theme-toggle {
   position: absolute;
@@ -1540,11 +1758,13 @@ textarea:focus-visible {
 }
 .auth-card {
   width: min(432px, 100%);
-  border: 1px solid var(--line);
-  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 26px;
   padding: 34px 32px;
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-card-hover), var(--inner-sheen);
+  background: var(--bg-elevated);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-modal), var(--inner-sheen);
   transition: background-color 220ms ease, border-color 220ms ease;
 }
 .auth-mobile-brand {
@@ -1554,7 +1774,8 @@ textarea:focus-visible {
 }
 .auth-card-header h1 {
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 26px;
   line-height: 1.2;
   color: var(--ink);
@@ -1632,8 +1853,8 @@ textarea:focus-visible {
   justify-content: center;
   gap: 8px;
   border: 1px solid var(--line-strong);
-  border-radius: 9px;
-  padding: 0 14px;
+  border-radius: 9999px;
+  padding: 0 16px;
   background: var(--bg-surface);
   color: var(--ink);
   font-size: 12px;
@@ -1991,7 +2212,8 @@ textarea:focus-visible {
 .view-header-value {
   display: block;
   margin-top: 4px;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: clamp(24px, 2.2vw, 32px);
   color: var(--ink);
 }
@@ -2049,7 +2271,8 @@ textarea:focus-visible {
 .entity-card-balance {
   display: block;
   margin-top: 6px;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 23px;
   color: var(--ink);
 }
@@ -2067,7 +2290,7 @@ textarea:focus-visible {
 .period-segmented {
   display: inline-flex;
   padding: 3px;
-  border-radius: 10px;
+  border-radius: 9999px;
   border: 1px solid var(--line);
   background: var(--bg-subtle);
   gap: 2px;
@@ -2078,18 +2301,19 @@ textarea:focus-visible {
 .segmented-tab,
 .period-seg-btn {
   height: 32px;
-  border: 0;
-  border-radius: 7px;
-  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  padding: 0 13px;
   background: transparent;
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease,
+    border-color 140ms ease, box-shadow 140ms ease;
 }
 .period-seg-btn {
   height: 28px;
-  padding: 0 10px;
+  padding: 0 11px;
   font-size: 11px;
 }
 .segmented-tab:hover,
@@ -2098,9 +2322,10 @@ textarea:focus-visible {
 }
 .segmented-tab--active,
 .period-seg-btn--active {
-  background: var(--bg-surface);
-  color: var(--ink);
-  box-shadow: var(--shadow-seg);
+  background: var(--droplet-bg);
+  border-color: var(--droplet-border);
+  color: var(--blue);
+  box-shadow: var(--droplet-shadow);
 }
 
 .view-toolbar {
@@ -2267,8 +2492,8 @@ textarea:focus-visible {
   justify-content: center;
   gap: 8px;
   border: 0;
-  border-radius: 9px;
-  padding: 0 16px;
+  border-radius: 9999px;
+  padding: 0 18px;
   background: var(--red);
   color: #fff;
   font-size: 12px;
@@ -2369,7 +2594,8 @@ textarea:focus-visible {
   gap: 8px;
 }
 .budget-card-amounts strong {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 22px;
   color: var(--ink);
 }
@@ -2412,6 +2638,88 @@ textarea:focus-visible {
   color: #fff;
   font-size: 11px;
   font-weight: 800;
+}
+
+/* Single Compact Overview Notice Strip (replaces twin banners on every tab) */
+.overview-notice-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-surface);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow-card), var(--inner-sheen);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.overview-notice-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.overview-notice-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.overview-notice-item--conflict .overview-notice-copy {
+  color: var(--amber-ink);
+}
+.overview-notice-item--recurring .overview-notice-copy {
+  color: var(--blue-ink);
+}
+.overview-notice-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--line-outline);
+  flex: 0 0 1px;
+}
+.overview-notice-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.overview-notice-action,
+.overview-notice-link {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  border: 1px solid var(--line-outline);
+  background: var(--bg-subtle);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background-color 120ms ease-out;
+}
+.overview-notice-action:hover,
+.overview-notice-link:hover {
+  background: var(--bg-surface-hover);
+}
+.overview-notice-cta {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.overview-notice-cta:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .conflict-banner {
@@ -2466,7 +2774,8 @@ textarea:focus-visible {
 }
 .settings-card-head h2 {
   margin: 0;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 18px;
   color: var(--ink);
 }
@@ -2488,6 +2797,7 @@ textarea:focus-visible {
   color: var(--blue);
 }
 .settings-form {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -2497,6 +2807,7 @@ textarea:focus-visible {
 }
 .settings-submit {
   align-self: flex-start;
+  margin-top: auto;
 }
 
 .sync-status-grid {
@@ -2593,7 +2904,8 @@ textarea:focus-visible {
 }
 .conflict-amount {
   margin-top: 4px;
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 16px;
 }
 .conflict-actions {
@@ -2707,7 +3019,8 @@ textarea:focus-visible {
   border-color: var(--line);
 }
 .recurring-amount {
-  font-family: Georgia, "Times New Roman", serif;
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
   font-size: 18px;
   white-space: nowrap;
   color: var(--ink);
@@ -2914,7 +3227,10 @@ textarea:focus-visible {
     width: 214px;
   }
   .main-content {
-    margin-left: 214px;
+    margin-left: 242px;
+  }
+  .overview-notice-divider {
+    display: none;
   }
   .topbar,
   .dashboard {
@@ -3041,9 +3357,29 @@ textarea:focus-visible {
 @media (max-width: 640px) {
   .sync-status-grid,
   .conflict-compare-grid,
-  .recurring-summary-grid,
   .help-guide-grid {
     grid-template-columns: 1fr;
+  }
+  .recurring-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .conflict-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .conflict-actions button {
+    width: 100%;
+  }
+  .help-sections {
+    display: flex;
+    flex-direction: column;
+  }
+  .help-section--guides {
+    order: 1;
+  }
+  .help-section--shortcuts {
+    order: 2;
   }
   .settings-submit,
   .export-actions button,
@@ -3056,11 +3392,30 @@ textarea:focus-visible {
 
 @media (max-width: 480px) {
   .type-picker--three {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .type-picker--three span {
+    padding: 9px 4px;
+    font-size: 12px;
+    white-space: nowrap;
   }
   .budget-card-amounts {
     flex-direction: column;
     gap: 2px;
+  }
+  .budget-breakdown-head {
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+  .budget-breakdown-head > span:last-child {
+    white-space: nowrap;
+  }
+  .overview-notice-strip {
+    padding: 10px 12px;
+  }
+  .overview-notice-item {
+    flex-wrap: wrap;
   }
 }
 

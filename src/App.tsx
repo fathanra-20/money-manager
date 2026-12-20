@@ -1245,53 +1245,69 @@ function DashboardView() {
             </div>
           )}
 
-          {conflicts.length > 0 && activeTab !== "settings" && (
-            <div className="conflict-banner" role="alert">
-              <div className="conflict-banner-copy">
-                <AlertTriangle size={17} aria-hidden="true" />
-                <span>
-                  Terdapat {conflicts.length} konflik sinkronisasi yang
-                  memerlukan keputusan Anda.
-                </span>
-              </div>
-              <button
-                type="button"
-                className="auth-secondary-button"
-                onClick={() => setActiveTab("settings")}
-              >
-                Tinjau konflik
-              </button>
-            </div>
-          )}
+          {activeTab === "overview" &&
+            (conflicts.length > 0 || dueRecurringCount > 0) && (
+              <div className="overview-notice-strip">
+                {conflicts.length > 0 && (
+                  <div
+                    className="overview-notice-item overview-notice-item--conflict"
+                    role="alert"
+                  >
+                    <span className="overview-notice-copy">
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>
+                        Terdapat {conflicts.length} konflik sinkronisasi
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      className="overview-notice-action"
+                      onClick={() => setActiveTab("settings")}
+                    >
+                      Tinjau konflik
+                    </button>
+                  </div>
+                )}
 
-          {dueRecurringCount > 0 && activeTab !== "recurring" && (
-            <div className="recurring-banner" role="status">
-              <div className="recurring-banner-copy">
-                <Repeat size={17} aria-hidden="true" />
-                <span>
-                  {dueRecurringCount} jadwal transaksi berulang telah jatuh
-                  tempo dan siap dicatat.
-                </span>
+                {conflicts.length > 0 && dueRecurringCount > 0 && (
+                  <span className="overview-notice-divider" aria-hidden="true" />
+                )}
+
+                {dueRecurringCount > 0 && (
+                  <div
+                    className="overview-notice-item overview-notice-item--recurring"
+                    role="status"
+                  >
+                    <span className="overview-notice-copy">
+                      <Repeat size={15} aria-hidden="true" />
+                      <span>
+                        {dueRecurringCount} jadwal transaksi berulang telah
+                        jatuh tempo
+                      </span>
+                    </span>
+                    <div className="overview-notice-actions">
+                      <button
+                        type="button"
+                        className="overview-notice-link"
+                        onClick={() => setActiveTab("recurring")}
+                      >
+                        Kelola jadwal
+                      </button>
+                      <button
+                        type="button"
+                        className="overview-notice-cta"
+                        disabled={isPostingRecurring}
+                        onClick={() => void handlePostRecurring()}
+                      >
+                        {isPostingRecurring
+                          ? "Mencatat..."
+                          : "Catat jatuh tempo"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="recurring-banner-actions">
-                <button
-                  type="button"
-                  className="auth-secondary-button"
-                  onClick={() => setActiveTab("recurring")}
-                >
-                  Kelola jadwal
-                </button>
-                <button
-                  type="button"
-                  className="submit-button recurring-cta-btn"
-                  disabled={isPostingRecurring}
-                  onClick={() => void handlePostRecurring()}
-                >
-                  {isPostingRecurring ? "Mencatat..." : "Catat jatuh tempo"}
-                </button>
-              </div>
-            </div>
-          )}
+            )}
 
           {activeTab === "overview" && (
             <>
@@ -1778,7 +1794,7 @@ function DashboardView() {
                   </span>
                 </button>
 
-                <div className="bottom-sheet-list">
+                <div className="bottom-sheet-list bottom-sheet-list--single">
                   <button
                     type="button"
                     className={
@@ -1817,11 +1833,11 @@ function DashboardView() {
                     </span>
                     <span className="bottom-sheet-copy">
                       <strong>Berulang</strong>
-                      <small>Jadwal otomatis</small>
+                      <small>Jadwal otomatis &amp; rutin</small>
                     </span>
                     {dueRecurringCount > 0 && (
                       <span
-                        className="nav-badge"
+                        className="nav-badge nav-badge--inline"
                         aria-label={`${dueRecurringCount} jadwal jatuh tempo`}
                       >
                         {dueRecurringCount}
@@ -1848,7 +1864,7 @@ function DashboardView() {
                     </span>
                     {conflicts.length > 0 && (
                       <span
-                        className="nav-badge"
+                        className="nav-badge nav-badge--inline"
                         aria-label={`${conflicts.length} konflik sinkronisasi`}
                       >
                         {conflicts.length}
@@ -2126,6 +2142,17 @@ function AppRoutes() {
   return <DashboardView />;
 }
 
+function AuroraBackdrop() {
+  return (
+    <div className="aurora-backdrop" aria-hidden="true">
+      <span className="aurora-orb aurora-orb--1" />
+      <span className="aurora-orb aurora-orb--2" />
+      <span className="aurora-orb aurora-orb--3" />
+      <span className="aurora-orb aurora-orb--4" />
+    </div>
+  );
+}
+
 function App() {
   useEffect(() => {
     syncPlatformDataset();
@@ -2133,6 +2160,7 @@ function App() {
 
   return (
     <ThemeProvider>
+      <AuroraBackdrop />
       <AppRoutes />
     </ThemeProvider>
   );

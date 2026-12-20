@@ -13,9 +13,9 @@ import {
   ArrowUpRight,
   CircleHelp,
   LayoutDashboard,
+  LayoutGrid,
   LoaderCircle,
   LogOut,
-  Menu,
   Moon,
   Pencil,
   Plus,
@@ -190,6 +190,50 @@ const navItems: ReadonlyArray<{
   { key: "recurring", label: "Berulang", icon: Repeat },
 ];
 
+const primaryBottomNavItems: ReadonlyArray<{
+  key: DashboardTab;
+  label: string;
+  icon: typeof LayoutDashboard;
+}> = [
+  { key: "overview", label: "Ringkasan", icon: LayoutDashboard },
+  { key: "transactions", label: "Transaksi", icon: ReceiptText },
+  { key: "accounts", label: "Dompet", icon: WalletCards },
+  { key: "budgets", label: "Anggaran", icon: Target },
+];
+
+function detectCompactNav(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  if (/Android/i.test(ua)) return true;
+  if (typeof window.matchMedia === "function") {
+    return window.matchMedia("(max-width: 768px)").matches;
+  }
+  return false;
+}
+
+function useIsCompactNav(): boolean {
+  const [isCompact, setIsCompact] = useState<boolean>(() => detectCompactNav());
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+    const mql = window.matchMedia("(max-width: 768px)");
+    const update = () => setIsCompact(detectCompactNav());
+    update();
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", update);
+      return () => mql.removeEventListener("change", update);
+    }
+    return undefined;
+  }, []);
+
+  return isCompact;
+}
+
 const SHORTCUT_TAB_ORDER: ReadonlyArray<DashboardTab> = [
   "overview",
   "transactions",
@@ -249,7 +293,14 @@ function DashboardView() {
   const [analyticsPeriod, setAnalyticsPeriod] =
     useState<AnalyticsPeriod>("this_month");
   const [syncLabel, setSyncLabel] = useState("Memuat");
-  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const isCompactNav = useIsCompactNav();
+  const [isMoreSheetOpen, setIsMoreSheetOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isCompactNav) {
+      setIsMoreSheetOpen(false);
+    }
+  }, [isCompactNav]);
 
   // Modals state
   const [txModalOpen, setTxModalOpen] = useState(false);
@@ -476,9 +527,9 @@ function DashboardView() {
           setHelpModalOpen(false);
           return;
         }
-        if (isMenuOpen) {
+        if (isMoreSheetOpen) {
           event.preventDefault();
-          setIsMenuOpen(false);
+          setIsMoreSheetOpen(false);
         }
         return;
       }
@@ -523,13 +574,13 @@ function DashboardView() {
       ) {
         event.preventDefault();
         setActiveTab(SHORTCUT_TAB_ORDER[digitIndex]);
-        setIsMenuOpen(false);
+        setIsMoreSheetOpen(false);
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [anyModalOpen, helpModalOpen, isMenuOpen, toggleTheme]);
+  }, [anyModalOpen, helpModalOpen, isMoreSheetOpen, toggleTheme]);
 
   function openNewTransactionModal() {
     setEditingTx(null);
@@ -538,7 +589,7 @@ function DashboardView() {
 
   function handleNavSelect(tab: DashboardTab) {
     setActiveTab(tab);
-    setIsMenuOpen(false);
+    setIsMoreSheetOpen(false);
   }
 
   async function handleSaveTransaction(values: TransactionFormValues) {
@@ -970,101 +1021,102 @@ function DashboardView() {
     };
   })();
 
-  return (
-    <div className="app-shell">
-      <aside className={`sidebar ${isMenuOpen ? "sidebar--open" : ""}`}>
-        <div className="brand">
-          <div className="brand-mark" aria-hidden="true">
-            <span />
-            <span />
-          </div>
-          <span>Arca</span>
-        </div>
+  const moreBadgeCount = dueRecurringCount + conflicts.length;
+  const isSecondaryTabActive =
+    activeTab === "categories" ||
+    activeTab === "recurring" ||
+    activeTab === "settings";
 
-        <nav className="primary-nav" aria-label="Navigasi utama">
-          {navItems.map(({ key, label, icon: Icon }) => (
+  return (
+    <div
+      className={isCompactNav ? "app-shell app-shell--compact-nav" : "app-shell"}
+    >
+      {!isCompactNav && (
+        <aside className="sidebar">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <span />
+              <span />
+            </div>
+            <span>Arca</span>
+          </div>
+
+          <nav className="primary-nav" aria-label="Navigasi utama">
+            {navItems.map(({ key, label, icon: Icon }) => (
+              <button
+                className={
+                  activeTab === key ? "nav-item nav-item--active" : "nav-item"
+                }
+                key={key}
+                type="button"
+                aria-current={activeTab === key ? "page" : undefined}
+                onClick={() => handleNavSelect(key)}
+              >
+                <Icon size={19} strokeWidth={1.8} />
+                <span>{label}</span>
+                {key === "recurring" && dueRecurringCount > 0 && (
+                  <span
+                    className="nav-badge"
+                    aria-label={`${dueRecurringCount} jadwal jatuh tempo`}
+                  >
+                    {dueRecurringCount}
+                  </span>
+                )}
+              </button>
+            ))}
+          </nav>
+
+          <div className="sidebar-footer">
             <button
               className={
-                activeTab === key ? "nav-item nav-item--active" : "nav-item"
+                activeTab === "settings" ? "nav-item nav-item--active" : "nav-item"
               }
-              key={key}
               type="button"
-              aria-current={activeTab === key ? "page" : undefined}
-              onClick={() => handleNavSelect(key)}
+              aria-current={activeTab === "settings" ? "page" : undefined}
+              onClick={() => handleNavSelect("settings")}
             >
-              <Icon size={19} strokeWidth={1.8} />
-              <span>{label}</span>
-              {key === "recurring" && dueRecurringCount > 0 && (
+              <Settings size={19} strokeWidth={1.8} />
+              <span>Pengaturan</span>
+              {conflicts.length > 0 && (
                 <span
                   className="nav-badge"
-                  aria-label={`${dueRecurringCount} jadwal jatuh tempo`}
+                  aria-label={`${conflicts.length} konflik sinkronisasi`}
                 >
-                  {dueRecurringCount}
+                  {conflicts.length}
                 </span>
               )}
             </button>
-          ))}
-        </nav>
-
-        <div className="sidebar-footer">
-          <button
-            className={
-              activeTab === "settings" ? "nav-item nav-item--active" : "nav-item"
-            }
-            type="button"
-            aria-current={activeTab === "settings" ? "page" : undefined}
-            onClick={() => handleNavSelect("settings")}
-          >
-            <Settings size={19} strokeWidth={1.8} />
-            <span>Pengaturan</span>
-            {conflicts.length > 0 && (
-              <span
-                className="nav-badge"
-                aria-label={`${conflicts.length} konflik sinkronisasi`}
-              >
-                {conflicts.length}
+            <div className="profile">
+              <span className="avatar" aria-hidden="true">
+                {initials}
               </span>
-            )}
-          </button>
-          <div className="profile">
-            <span className="avatar" aria-hidden="true">
-              {initials}
-            </span>
-            <span className="profile-copy">
-              <strong title={displayName}>{displayName}</strong>
-              <small title={profileSubtext}>{profileSubtext}</small>
-            </span>
+              <span className="profile-copy">
+                <strong title={displayName}>{displayName}</strong>
+                <small title={profileSubtext}>{profileSubtext}</small>
+              </span>
+            </div>
+            <button
+              type="button"
+              className="logout-button"
+              onClick={() => void signOut()}
+            >
+              <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
+              <span>Keluar</span>
+            </button>
           </div>
-          <button
-            type="button"
-            className="logout-button"
-            onClick={() => void signOut()}
-          >
-            <LogOut size={16} strokeWidth={1.8} aria-hidden="true" />
-            <span>Keluar</span>
-          </button>
-        </div>
-      </aside>
-
-      {isMenuOpen && (
-        <button
-          className="menu-backdrop"
-          aria-label="Tutup menu"
-          type="button"
-          onClick={() => setIsMenuOpen(false)}
-        />
+        </aside>
       )}
 
       <main className="main-content">
         <header className="topbar">
-          <button
-            className="icon-button menu-button"
-            aria-label="Buka menu"
-            type="button"
-            onClick={() => setIsMenuOpen(true)}
-          >
-            <Menu size={20} />
-          </button>
+          {isCompactNav && (
+            <div className="topbar-brand-compact" aria-hidden="true">
+              <div className="brand-mark">
+                <span />
+                <span />
+              </div>
+            </div>
+          )}
           <div className="topbar-title-wrap">
             <p className="overline">{pageMeta[activeTab].overline}</p>
             <h1>{pageMeta[activeTab].title}</h1>
@@ -1087,23 +1139,27 @@ function DashboardView() {
               aria-label="Cari"
               type="button"
               onClick={() => {
+                setIsMoreSheetOpen(false);
                 setActiveTab("transactions");
                 setFocusSearchTrigger((count) => count + 1);
               }}
             >
               <Search size={19} />
             </button>
-            <button
-              className="icon-button"
-              aria-label="Bantuan"
-              type="button"
-              onClick={() => setHelpModalOpen(true)}
-            >
-              <CircleHelp size={19} />
-            </button>
+            {!isCompactNav && (
+              <button
+                className="icon-button"
+                aria-label="Bantuan"
+                type="button"
+                onClick={() => setHelpModalOpen(true)}
+              >
+                <CircleHelp size={19} />
+              </button>
+            )}
             <button
               className="add-button"
               type="button"
+              aria-label="Tambah transaksi"
               onClick={openNewTransactionModal}
             >
               <Plus size={18} />
@@ -1595,6 +1651,199 @@ function DashboardView() {
           </Suspense>
         </section>
       </main>
+
+      {isCompactNav && (
+        <>
+          {isMoreSheetOpen && (
+            <>
+              <button
+                className="bottom-sheet-backdrop"
+                type="button"
+                aria-label="Tutup menu lainnya"
+                onClick={() => setIsMoreSheetOpen(false)}
+              />
+              <div
+                className="bottom-sheet"
+                role="dialog"
+                aria-label="Menu lainnya"
+              >
+                <div className="bottom-sheet-profile-row">
+                  <div className="bottom-sheet-profile-info">
+                    <span className="avatar" aria-hidden="true">
+                      {initials}
+                    </span>
+                    <span className="profile-copy">
+                      <strong title={displayName}>{displayName}</strong>
+                      <small title={profileSubtext}>{profileSubtext}</small>
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="bottom-sheet-logout"
+                    onClick={() => {
+                      setIsMoreSheetOpen(false);
+                      void signOut();
+                    }}
+                  >
+                    <LogOut size={15} strokeWidth={1.9} aria-hidden="true" />
+                    <span>Keluar</span>
+                  </button>
+                </div>
+
+                <div className="bottom-sheet-list">
+                  <button
+                    type="button"
+                    className={
+                      activeTab === "categories"
+                        ? "bottom-sheet-item bottom-sheet-item--active"
+                        : "bottom-sheet-item"
+                    }
+                    aria-current={
+                      activeTab === "categories" ? "page" : undefined
+                    }
+                    onClick={() => handleNavSelect("categories")}
+                  >
+                    <span className="bottom-sheet-icon" aria-hidden="true">
+                      <Tags size={18} strokeWidth={1.9} />
+                    </span>
+                    <span className="bottom-sheet-copy">
+                      <strong>Kategori</strong>
+                      <small>Pengelompokan arus kas</small>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className={
+                      activeTab === "recurring"
+                        ? "bottom-sheet-item bottom-sheet-item--active"
+                        : "bottom-sheet-item"
+                    }
+                    aria-current={
+                      activeTab === "recurring" ? "page" : undefined
+                    }
+                    onClick={() => handleNavSelect("recurring")}
+                  >
+                    <span className="bottom-sheet-icon" aria-hidden="true">
+                      <Repeat size={18} strokeWidth={1.9} />
+                    </span>
+                    <span className="bottom-sheet-copy">
+                      <strong>Berulang</strong>
+                      <small>Jadwal otomatis</small>
+                    </span>
+                    {dueRecurringCount > 0 && (
+                      <span
+                        className="nav-badge"
+                        aria-label={`${dueRecurringCount} jadwal jatuh tempo`}
+                      >
+                        {dueRecurringCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={
+                      activeTab === "settings"
+                        ? "bottom-sheet-item bottom-sheet-item--active"
+                        : "bottom-sheet-item"
+                    }
+                    aria-current={activeTab === "settings" ? "page" : undefined}
+                    onClick={() => handleNavSelect("settings")}
+                  >
+                    <span className="bottom-sheet-icon" aria-hidden="true">
+                      <Settings size={18} strokeWidth={1.9} />
+                    </span>
+                    <span className="bottom-sheet-copy">
+                      <strong>Pengaturan</strong>
+                      <small>Tema, sinkronisasi &amp; cadangan</small>
+                    </span>
+                    {conflicts.length > 0 && (
+                      <span
+                        className="nav-badge"
+                        aria-label={`${conflicts.length} konflik sinkronisasi`}
+                      >
+                        {conflicts.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="bottom-sheet-item"
+                    onClick={() => {
+                      setIsMoreSheetOpen(false);
+                      setHelpModalOpen(true);
+                    }}
+                  >
+                    <span className="bottom-sheet-icon" aria-hidden="true">
+                      <CircleHelp size={18} strokeWidth={1.9} />
+                    </span>
+                    <span className="bottom-sheet-copy">
+                      <strong>Bantuan</strong>
+                      <small>Panduan &amp; pintasan</small>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          <nav className="bottom-navbar" aria-label="Navigasi utama">
+            {primaryBottomNavItems.map(({ key, label, icon: Icon }) => {
+              const isActive = activeTab === key && !isMoreSheetOpen;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={
+                    isActive
+                      ? "bottom-nav-item bottom-nav-item--active"
+                      : "bottom-nav-item"
+                  }
+                  aria-current={activeTab === key ? "page" : undefined}
+                  onClick={() => handleNavSelect(key)}
+                >
+                  <span className="bottom-nav-icon-pill" aria-hidden="true">
+                    <Icon size={19} strokeWidth={isActive ? 2.2 : 1.85} />
+                  </span>
+                  <span className="bottom-nav-label">{label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              className={
+                isMoreSheetOpen || isSecondaryTabActive
+                  ? "bottom-nav-item bottom-nav-item--active"
+                  : "bottom-nav-item"
+              }
+              aria-expanded={isMoreSheetOpen}
+              aria-haspopup="dialog"
+              onClick={() => setIsMoreSheetOpen((open) => !open)}
+            >
+              <span className="bottom-nav-icon-pill" aria-hidden="true">
+                <LayoutGrid
+                  size={19}
+                  strokeWidth={
+                    isMoreSheetOpen || isSecondaryTabActive ? 2.2 : 1.85
+                  }
+                />
+                {moreBadgeCount > 0 && (
+                  <span
+                    className="bottom-nav-badge"
+                    aria-label={`${moreBadgeCount} pemberitahuan`}
+                  >
+                    {moreBadgeCount}
+                  </span>
+                )}
+              </span>
+              <span className="bottom-nav-label">Lainnya</span>
+            </button>
+          </nav>
+        </>
+      )}
 
       <Suspense fallback={null}>
         {txModalOpen && (
